@@ -336,21 +336,39 @@ function showTipFor(target: HTMLElement): void {
   tipEl = card;
   document.body.append(card);
   const r = target.getBoundingClientRect();
-  const c = card.getBoundingClientRect();
+  let c = card.getBoundingClientRect();
   const vw = document.documentElement.clientWidth;
   const vh = document.documentElement.clientHeight;
+  const GAP = 6;
   let left: number;
   let top: number;
-  if (target.dataset.tipSide === 'right') {
-    // Beside the element (used for menus): right if it fits, otherwise left.
-    left = r.right + 6 + c.width <= vw ? r.right + 6 : r.left - c.width - 6;
+  // Below the rectangle if it fits, else above it; `undefined` when neither fits.
+  const stack = (a: DOMRect): number | undefined =>
+    a.bottom + GAP + c.height <= vh - 4 ? a.bottom + GAP : a.top - GAP - c.height >= 4 ? a.top - GAP - c.height : undefined;
+  if (target.dataset.tipSide === 'right' && r.right + GAP + c.width <= vw - 4) {
+    // Beside the element (used for menus): right if it fits…
+    left = r.right + GAP;
+    top = Math.min(r.top, vh - c.height - 4);
+  } else if (target.dataset.tipSide === 'right' && r.left - GAP - c.width >= 4) {
+    // …otherwise left…
+    left = r.left - c.width - GAP;
     top = Math.min(r.top, vh - c.height - 4);
   } else {
-    left = Math.min(r.left, vw - c.width - 6);
-    top = r.bottom + 6 + c.height <= vh ? r.bottom + 6 : r.top - c.height - 6;
+    // …and in a narrow view (side bar) below or above. For a menu item try not to cover the menu itself.
+    const menu = target.dataset.tipSide === 'right' ? target.closest<HTMLElement>('.menu')?.getBoundingClientRect() : undefined;
+    // Too tall for the free space? Drop the secondary paragraphs, keep the explanation and the picture.
+    const anchor = menu ?? r;
+    const room = Math.max(anchor.top - GAP - 4, vh - 4 - anchor.bottom - GAP);
+    for (const extra of ['.tip-when', '.tip-undo']) {
+      if (c.height <= room) break;
+      card.querySelector(extra)?.remove();
+      c = card.getBoundingClientRect();
+    }
+    left = Math.min(r.left, vw - c.width - 4);
+    top = (menu ? stack(menu) : undefined) ?? stack(r) ?? (vh - r.bottom >= r.top ? r.bottom + GAP : r.top - GAP - c.height);
   }
   card.style.left = Math.max(4, left) + 'px';
-  card.style.top = Math.max(4, top) + 'px';
+  card.style.top = Math.max(4, Math.min(top, vh - c.height - 4)) + 'px';
 }
 
 document.addEventListener('mouseover', e => {

@@ -4,3 +4,5 @@ dist/
 .vscode-test/
 demo/
 .claude/
+.env
+.DS_Store

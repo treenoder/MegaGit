@@ -1029,8 +1029,6 @@
  "Show this commit in Log": "Показать этот коммит в логе",
  "Open a file in the editor first, then run Annotate.": "Сначала откройте файл в редакторе, а затем запустите «Аннотации».",
  "click to switch or manage branches": "нажмите, чтобы переключить ветку или управлять ветками",
- "commits to push": "коммитов к отправке",
- "commits to get with Update": "коммитов можно получить кнопкой «Обновить»",
  "Open a file in the editor first.": "Сначала откройте файл в редакторе.",
  "Found repositories: {0}": "Найдено репозиториев: {0}",
  "Choose a folder": "Выберите папку",
@@ -1043,5 +1041,17 @@
  "Theirs": "Их версия",
  "Copied to clipboard": "Скопировано в буфер обмена",
  "Saved: {0}": "Сохранено: {0}",
- "{0} changed files": "Изменено файлов: {0}"
+ "{0} changed files": "Изменено файлов: {0}",
+ "MegaGit: Branch": "MegaGit: ветка",
+ "MegaGit: Update / Push": "MegaGit: обновить / отправить",
+ "MegaGit: Changes": "MegaGit: изменения",
+ "click to update: get the new commits from the server": "нажмите, чтобы обновить: получить новые коммиты с сервера",
+ "click to push: send your commits to the server": "нажмите, чтобы отправить ваши коммиты на сервер (push)",
+ "{n} commit on the server is not in your branch yet|{n} commits on the server are not in your branch yet": "{n} коммита с сервера ещё нет в вашей ветке|{n} коммитов с сервера ещё нет в вашей ветке|{n} коммитов с сервера ещё нет в вашей ветке",
+ "{n} commit of yours is not on the server yet|{n} commits of yours are not on the server yet": "{n} ваш коммит ещё не отправлен на сервер|{n} ваших коммита ещё не отправлены на сервер|{n} ваших коммитов ещё не отправлены на сервер",
+ "Update first, then push.": "Сначала обновите, затем отправляйте.",
+ "click to open the Commit view": "нажмите, чтобы открыть окно коммита",
+ "{n} file has conflicts: resolve them to continue|{n} files have conflicts: resolve them to continue": "{n} файл с конфликтами: разрешите их, чтобы продолжить|{n} файла с конфликтами: разрешите их, чтобы продолжить|{n} файлов с конфликтами: разрешите их, чтобы продолжить",
+ "{n} changed file is not committed yet|{n} changed files are not committed yet": "{n} изменённый файл ещё не закоммичен|{n} изменённых файла ещё не закоммичены|{n} изменённых файлов ещё не закоммичены",
+ "No changed files: everything is committed.": "Изменённых файлов нет: всё закоммичено."
 }

@@ -2,9 +2,17 @@
   "name": "megagit",
   "displayName": "MegaGit",
   "description": "%ext.description%",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "publisher": "megagit",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/treenoder/MegaGit.git"
+  },
+  "homepage": "https://github.com/treenoder/MegaGit#readme",
+  "bugs": {
+    "url": "https://github.com/treenoder/MegaGit/issues"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -35,7 +43,8 @@
     "test": "node scripts/build.mjs --test && node --test dist/test/",
     "harness": "node scripts/build.mjs --harness && node dist/harness.js",
     "l10n": "node scripts/l10n-check.mjs",
-    "package": "node scripts/build.mjs --prod && vsce package --no-dependencies --allow-missing-repository"
+    "package": "node scripts/build.mjs --prod && vsce package --no-dependencies",
+    "publish:ovsx": "npm run package && node scripts/publish-ovsx.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
@@ -43,6 +52,7 @@
     "@vscode/codicons": "^0.0.36",
     "@vscode/vsce": "^3.2.0",
     "esbuild": "^0.24.0",
+    "ovsx": "^1.4.0",
     "typescript": "^5.6.0"
   },
   "contributes": {

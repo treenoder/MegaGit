@@ -6,7 +6,7 @@ import { App } from '../core/app';
 import { repoSummary, showBranches } from '../core/branches';
 import { Git } from '../core/git/exec';
 import { Repo } from '../core/git/repo';
-import { setLang, t } from '../core/i18n';
+import { setLang, t, tn } from '../core/i18n';
 import { hooks, initRepo, stateName } from '../core/ops/misc';
 import { debounce } from '../core/util';
 import { startAskpass } from './askpass';
@@ -77,30 +77,75 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   ctx.subscriptions.push({ dispose: () => gitWatchers.forEach(d => d.dispose()) }, { dispose: () => app.repos.dispose() });
 
   // ------------------------------------------------------------------ status bar
+  // Three neighbours on the left, each a shortcut:
+  //   branch → Branches popup · incoming/outgoing commits → Update or Push · changed files → Commit view.
   const status = vscode.window.createStatusBarItem('megagit.branch', vscode.StatusBarAlignment.Left, 10000);
-  status.name = 'MegaGit';
   status.command = 'megagit.branches';
+  const syncItem = vscode.window.createStatusBarItem('megagit.sync', vscode.StatusBarAlignment.Left, 9999);
+  const changesItem = vscode.window.createStatusBarItem('megagit.changes', vscode.StatusBarAlignment.Left, 9998);
+  changesItem.command = 'megagit.showCommit';
   const currentRepo = (): Repo | undefined => {
     const file = host.activeFile();
     return (file ? app.repos.forPath(file) : undefined) ?? app.repos.repos[0];
   };
+  const tooltip = (action: string, ...lines: string[]): vscode.MarkdownString => {
+    const tip = new vscode.MarkdownString(undefined, true);
+    tip.appendMarkdown(`**MegaGit** — ${action}`);
+    for (const line of lines) tip.appendMarkdown('\n\n' + line);
+    return tip;
+  };
   const updateStatus = () => {
     const repo = currentRepo();
-    if (!repo) return status.hide();
+    const repos = app.repos.repos;
+    if (!repo) {
+      status.hide();
+      syncItem.hide();
+      changesItem.hide();
+      return;
+    }
+    // Branch.
     const st = repo.status;
     let text = '$(git-branch) ' + (st?.head ?? (st?.oid ? st.oid.slice(0, 8) : '…'));
-    if (st?.behind) text += ` ↓${st.behind}`;
-    if (st?.ahead) text += ` ↑${st.ahead}`;
     if (st && st.state !== 'none') text += ` $(warning) ${stateName(st.state)}`;
     if (app.multi) text += `  $(repo) ${repo.name}`;
+    status.name = t('MegaGit: Branch');
     status.text = text;
-    const tip = new vscode.MarkdownString(undefined, true);
-    tip.appendMarkdown(`**MegaGit** — ${t('click to switch or manage branches')}\n\n`);
-    for (const r of app.repos.repos) tip.appendMarkdown(`$(repo) **${r.name}** — ${repoSummary(r).replace(/[\\`*_{}[\]<>]/g, '\\$&')}\n\n`);
-    tip.appendMarkdown(`↑ ${t('commits to push')} · ↓ ${t('commits to get with Update')}`);
-    status.tooltip = tip;
+    status.tooltip = tooltip(
+      t('click to switch or manage branches'),
+      ...repos.map(r => `$(repo) **${r.name}** — ${repoSummary(r).replace(/[\\`*_{}[\]<>]/g, '\\$&')}`),
+    );
     status.backgroundColor = st && st.state !== 'none' ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
     status.show();
+    // Commits to get / to send (all repositories together).
+    const behind = repos.reduce((n, r) => n + (r.status?.behind ?? 0), 0);
+    const ahead = repos.reduce((n, r) => n + (r.status?.ahead ?? 0), 0);
+    if (behind || ahead) {
+      syncItem.name = t('MegaGit: Update / Push');
+      syncItem.text = [behind ? `$(arrow-down)${behind}` : '', ahead ? `$(arrow-up)${ahead}` : ''].filter(Boolean).join(' ');
+      syncItem.command = behind ? 'megagit.update' : 'megagit.push';
+      syncItem.tooltip = tooltip(
+        behind ? t('click to update: get the new commits from the server') : t('click to push: send your commits to the server'),
+        ...(behind ? ['$(arrow-down) ' + tn(behind, '{n} commit on the server is not in your branch yet|{n} commits on the server are not in your branch yet')] : []),
+        ...(ahead ? ['$(arrow-up) ' + tn(ahead, '{n} commit of yours is not on the server yet|{n} commits of yours are not on the server yet')] : []),
+        ...(behind && ahead ? [t('Update first, then push.')] : []),
+      );
+      syncItem.show();
+    } else syncItem.hide();
+    // Changed files (all repositories together).
+    const files = repos.reduce((n, r) => n + (r.status?.files.length ?? 0), 0);
+    const conflicts = repos.reduce((n, r) => n + (r.status?.files.filter(f => f.kind === 'conflict').length ?? 0), 0);
+    changesItem.name = t('MegaGit: Changes');
+    changesItem.text = conflicts ? `$(warning) ${conflicts}` : `$(git-commit) ${files}`;
+    changesItem.tooltip = tooltip(
+      t('click to open the Commit view'),
+      conflicts
+        ? tn(conflicts, '{n} file has conflicts: resolve them to continue|{n} files have conflicts: resolve them to continue')
+        : files
+          ? tn(files, '{n} changed file is not committed yet|{n} changed files are not committed yet')
+          : t('No changed files: everything is committed.'),
+    );
+    changesItem.backgroundColor = conflicts ? new vscode.ThemeColor('statusBarItem.errorBackground') : undefined;
+    changesItem.show();
   };
   const updateStatusSoon = debounce(() => {
     updateStatus();
@@ -108,6 +153,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }, 60);
   ctx.subscriptions.push(
     status,
+    syncItem,
+    changesItem,
     { dispose: app.repos.onStatus.on(updateStatusSoon) },
     {
       dispose: app.repos.onRepos.on(() => {
@@ -169,6 +216,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     served: views.served,
     visible: views.anyVisible(),
     status: status.text,
+    statusSync: syncItem.text + ' → ' + String(syncItem.command),
+    statusChanges: changesItem.text,
     lang: config().get<string>('language'),
     sample: t('Commit and Push…'),
   }));

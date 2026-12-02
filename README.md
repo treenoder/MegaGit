@@ -28,7 +28,7 @@ A fast, complete Git client for **VS Code, Cursor** and other VS Code–based ed
 Build the package (see below) or take `megagit-<version>.vsix`, then:
 
 - **Cursor / VS Code:** `Ctrl+Shift+P` → *Extensions: Install from VSIX…* → choose the file,
-- or from a terminal: `cursor --install-extension megagit-0.1.0.vsix` (`code --install-extension …` for VS Code).
+- or from a terminal: `cursor --install-extension megagit-0.1.2.vsix` (`code --install-extension …` for VS Code).
 
 Requires Git 2.30 or newer on the machine.
 
@@ -95,7 +95,7 @@ npm run package      # megagit-<version>.vsix
 ## Установка
 
 `Ctrl+Shift+P` → *Extensions: Install from VSIX…* → выбрать `megagit-<версия>.vsix`,
-или в терминале: `cursor --install-extension megagit-0.1.0.vsix`.
+или в терминале: `cursor --install-extension megagit-0.1.2.vsix`.
 
 Нужен установленный Git 2.30 или новее.
 

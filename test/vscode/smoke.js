@@ -38,7 +38,7 @@ exports.run = async function run() {
     await vscode.commands.executeCommand('megagit.guide', 'undo-commit');
     st = await waitFor('guide', s => s.served['guide.init'] > 0);
     step('views', st.served);
-    step('status', st.status);
+    step('status', [st.status, st.statusSync, st.statusChanges]);
     step('language', { setting: st.lang, sample: st.sample });
     // A diff document from history must be readable.
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath.split('\\').join('/');

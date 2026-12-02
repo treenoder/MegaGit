@@ -63,7 +63,7 @@ h1, h2, h3, p { margin: 0; }
 .btn.primary:hover { background: var(--vscode-button-hoverBackground, #1177bb); }
 .btn.primary.danger { background: var(--vscode-inputValidation-errorBorder, #be1100); color: #fff; }
 .btn:disabled { opacity: 0.5; cursor: default; }
-.btn.link { background: none; border-color: transparent; color: var(--vscode-textLink-foreground, #3794ff); padding: 0 4px; }
+.btn.link { background: none; border-color: transparent; color: var(--vscode-textLink-foreground, #3794ff); padding: 2px 4px; height: auto; min-height: 22px; max-width: 100%; white-space: normal; text-align: left; }
 .btn.link:hover { text-decoration: underline; }
 .btn.mini { height: 20px; padding: 0 7px; font-size: 0.9em; }
 .btn.ghost { background: none; border-color: transparent; padding: 0 3px; height: 22px; opacity: 0.7; }
@@ -126,14 +126,14 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--vscode-button-
 
 /* ---------- tooltips ---------- */
 .tip {
-  position: fixed; z-index: 200; max-width: 330px; padding: 6px 9px; pointer-events: none; white-space: pre-line;
+  position: fixed; z-index: 200; max-width: min(330px, calc(100vw - 8px)); max-height: calc(100vh - 8px); overflow: hidden; padding: 6px 9px; pointer-events: none; white-space: pre-line;
   color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground)); background: var(--vscode-editorHoverWidget-background, #252526);
   border: 1px solid var(--vscode-editorHoverWidget-border, var(--mg-border)); border-radius: 5px; box-shadow: 0 2px 10px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
   animation: mg-fade 0.12s ease-out;
 }
 @keyframes mg-fade { from { opacity: 0; } }
 .tip p { margin-top: 3px; color: var(--mg-dim); }
-.tip-op { max-width: 400px; width: max-content; white-space: normal; padding: 9px 11px; }
+.tip-op { max-width: min(400px, calc(100vw - 8px)); width: max-content; white-space: normal; padding: 9px 11px; }
 .tip-op p { color: inherit; margin-top: 6px; }
 .tip-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .tip-head b { font-size: 1.05em; }
@@ -298,8 +298,8 @@ body.no-repo .commit-box, body.no-repo .commit .toolbar, body.no-repo .changes {
 .commit-opts { display: flex; align-items: center; gap: 10px; min-height: 18px; }
 .amend { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; flex: none; }
 .summary { font-size: 0.9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto; }
-.commit-btns { display: flex; gap: 6px; }
-.commit-btns .btn { flex: 1 1 0; justify-content: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.commit-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.commit-btns .btn { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
 
 /* ================= DIALOG ================= */
 .overlay { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.45); display: flex; align-items: flex-start; justify-content: center; padding: 14px 12px; overflow: auto; }

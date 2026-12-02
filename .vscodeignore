@@ -1,0 +1,16 @@
+**
+!dist/extension.js
+!dist/web.js
+!dist/web.css
+!dist/git-editor.js
+!dist/askpass-main.js
+!dist/askpass.sh
+!dist/codicon.css
+!dist/codicon.ttf
+!media/**
+!package.json
+!package.nls.json
+!package.nls.ru.json
+!README.md
+!CHANGELOG.md
+!LICENSE

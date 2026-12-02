@@ -1,0 +1,501 @@
+{
+  "name": "megagit",
+  "displayName": "MegaGit",
+  "description": "%ext.description%",
+  "version": "0.1.0",
+  "publisher": "megagit",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "log",
+    "graph",
+    "commit",
+    "multi-repo",
+    "jetbrains",
+    "history",
+    "blame"
+  ],
+  "icon": "media/icon.png",
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:prod": "node scripts/build.mjs --prod",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/build.mjs --test && node --test dist/test/",
+    "harness": "node scripts/build.mjs --harness && node dist/harness.js",
+    "l10n": "node scripts/l10n-check.mjs",
+    "package": "node scripts/build.mjs --prod && vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "1.85.0",
+    "@vscode/codicons": "^0.0.36",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "megagit",
+          "title": "MegaGit",
+          "icon": "media/icon.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "megagitPanel",
+          "title": "%view.logContainer%",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "megagit": [
+        {
+          "type": "webview",
+          "id": "megagit.commit",
+          "name": "%view.commit%",
+          "contextualTitle": "MegaGit"
+        }
+      ],
+      "megagitPanel": [
+        {
+          "type": "webview",
+          "id": "megagit.log",
+          "name": "%view.log%",
+          "contextualTitle": "MegaGit"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "megagit.showCommit",
+        "title": "%cmd.showCommit%",
+        "category": "MegaGit",
+        "icon": "$(check)"
+      },
+      {
+        "command": "megagit.showLog",
+        "title": "%cmd.showLog%",
+        "category": "MegaGit",
+        "icon": "$(git-commit)"
+      },
+      {
+        "command": "megagit.findCommit",
+        "title": "%cmd.findCommit%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.branches",
+        "title": "%cmd.branches%",
+        "category": "MegaGit",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "megagit.update",
+        "title": "%cmd.update%",
+        "category": "MegaGit",
+        "icon": "$(repo-pull)"
+      },
+      {
+        "command": "megagit.push",
+        "title": "%cmd.push%",
+        "category": "MegaGit",
+        "icon": "$(repo-push)"
+      },
+      {
+        "command": "megagit.forcePush",
+        "title": "%cmd.forcePush%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.fetch",
+        "title": "%cmd.fetch%",
+        "category": "MegaGit",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "megagit.newBranch",
+        "title": "%cmd.newBranch%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.newTag",
+        "title": "%cmd.newTag%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.stash",
+        "title": "%cmd.stash%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.unstash",
+        "title": "%cmd.unstash%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.undoCommit",
+        "title": "%cmd.undoCommit%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.recover",
+        "title": "%cmd.recover%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.continue",
+        "title": "%cmd.continue%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.abort",
+        "title": "%cmd.abort%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.remotes",
+        "title": "%cmd.remotes%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.identity",
+        "title": "%cmd.identity%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.init",
+        "title": "%cmd.init%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.annotate",
+        "title": "%cmd.annotate%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.fileHistory",
+        "title": "%cmd.fileHistory%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.compareWithHead",
+        "title": "%cmd.compareWithHead%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.rollbackFile",
+        "title": "%cmd.rollbackFile%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.guide",
+        "title": "%cmd.guide%",
+        "category": "MegaGit",
+        "icon": "$(book)"
+      },
+      {
+        "command": "megagit.refresh",
+        "title": "%cmd.refresh%",
+        "category": "MegaGit",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "megagit.rescan",
+        "title": "%cmd.rescan%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.showOutput",
+        "title": "%cmd.showOutput%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.openSettings",
+        "title": "%cmd.openSettings%",
+        "category": "MegaGit",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "megagit.revealCommit",
+        "title": "%cmd.revealCommit%",
+        "category": "MegaGit"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "megagit.fileMenu",
+        "label": "MegaGit"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "megagit.revealCommit",
+          "when": "false"
+        }
+      ],
+      "megagit.fileMenu": [
+        {
+          "command": "megagit.fileHistory",
+          "group": "1_see@1"
+        },
+        {
+          "command": "megagit.compareWithHead",
+          "group": "1_see@2"
+        },
+        {
+          "command": "megagit.annotate",
+          "group": "1_see@3",
+          "when": "editorTextFocus"
+        },
+        {
+          "command": "megagit.rollbackFile",
+          "group": "2_change@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "submenu": "megagit.fileMenu",
+          "group": "3_megagit",
+          "when": "megagit.hasRepo && resourceScheme == file"
+        }
+      ],
+      "explorer/context": [
+        {
+          "submenu": "megagit.fileMenu",
+          "group": "7_megagit",
+          "when": "megagit.hasRepo && resourceScheme == file"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "submenu": "megagit.fileMenu",
+          "group": "3_megagit",
+          "when": "megagit.hasRepo && resourceScheme == file"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "megagit.guide",
+          "when": "view == megagit.commit || view == megagit.log",
+          "group": "navigation@1"
+        },
+        {
+          "command": "megagit.openSettings",
+          "when": "view == megagit.commit || view == megagit.log",
+          "group": "navigation@2"
+        },
+        {
+          "command": "megagit.rescan",
+          "when": "view == megagit.commit || view == megagit.log",
+          "group": "1_more@1"
+        },
+        {
+          "command": "megagit.showOutput",
+          "when": "view == megagit.commit || view == megagit.log",
+          "group": "1_more@2"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "megagit.showCommit",
+        "key": "alt+0",
+        "mac": "ctrl+alt+0"
+      },
+      {
+        "command": "megagit.showLog",
+        "key": "alt+9",
+        "mac": "ctrl+alt+9"
+      },
+      {
+        "command": "megagit.branches",
+        "key": "alt+`",
+        "mac": "ctrl+alt+b"
+      }
+    ],
+    "configuration": {
+      "title": "MegaGit",
+      "properties": {
+        "megagit.language": {
+          "type": "string",
+          "enum": [
+            "en",
+            "ru"
+          ],
+          "enumItemLabels": [
+            "English",
+            "Русский"
+          ],
+          "default": "en",
+          "order": 1,
+          "description": "%cfg.language%"
+        },
+        "megagit.guidance": {
+          "type": "string",
+          "enum": [
+            "full",
+            "risky",
+            "minimal"
+          ],
+          "enumDescriptions": [
+            "%cfg.guidance.full%",
+            "%cfg.guidance.risky%",
+            "%cfg.guidance.minimal%"
+          ],
+          "default": "full",
+          "order": 2,
+          "description": "%cfg.guidance%"
+        },
+        "megagit.updateMethod": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "merge",
+            "rebase"
+          ],
+          "enumDescriptions": [
+            "%cfg.updateMethod.ask%",
+            "%cfg.updateMethod.merge%",
+            "%cfg.updateMethod.rebase%"
+          ],
+          "default": "ask",
+          "order": 3,
+          "description": "%cfg.updateMethod%"
+        },
+        "megagit.untrackedFiles": {
+          "type": "string",
+          "enum": [
+            "all",
+            "normal",
+            "no"
+          ],
+          "enumDescriptions": [
+            "%cfg.untrackedFiles.all%",
+            "%cfg.untrackedFiles.normal%",
+            "%cfg.untrackedFiles.no%"
+          ],
+          "default": "all",
+          "order": 4,
+          "description": "%cfg.untrackedFiles%"
+        },
+        "megagit.logOrder": {
+          "type": "string",
+          "enum": [
+            "date",
+            "topo"
+          ],
+          "enumDescriptions": [
+            "%cfg.logOrder.date%",
+            "%cfg.logOrder.topo%"
+          ],
+          "default": "date",
+          "order": 5,
+          "description": "%cfg.logOrder%"
+        },
+        "megagit.scanDepth": {
+          "type": "number",
+          "default": 3,
+          "minimum": 0,
+          "maximum": 8,
+          "order": 6,
+          "description": "%cfg.scanDepth%"
+        },
+        "megagit.ignoredRepositories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "order": 7,
+          "description": "%cfg.ignoredRepositories%"
+        },
+        "megagit.gitPath": {
+          "type": "string",
+          "default": "",
+          "order": 8,
+          "scope": "machine",
+          "description": "%cfg.gitPath%"
+        }
+      }
+    },
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "%wt.title%",
+        "description": "%wt.description%",
+        "steps": [
+          {
+            "id": "commit",
+            "title": "%wt.commit.title%",
+            "description": "%wt.commit.description%",
+            "media": {
+              "markdown": "media/walkthrough/commit.md"
+            },
+            "completionEvents": [
+              "onCommand:megagit.showCommit"
+            ]
+          },
+          {
+            "id": "log",
+            "title": "%wt.log.title%",
+            "description": "%wt.log.description%",
+            "media": {
+              "markdown": "media/walkthrough/log.md"
+            },
+            "completionEvents": [
+              "onCommand:megagit.showLog"
+            ]
+          },
+          {
+            "id": "branches",
+            "title": "%wt.branches.title%",
+            "description": "%wt.branches.description%",
+            "media": {
+              "markdown": "media/walkthrough/branches.md"
+            },
+            "completionEvents": [
+              "onCommand:megagit.branches"
+            ]
+          },
+          {
+            "id": "guide",
+            "title": "%wt.guide.title%",
+            "description": "%wt.guide.description%",
+            "media": {
+              "markdown": "media/walkthrough/guide.md"
+            },
+            "completionEvents": [
+              "onCommand:megagit.guide"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "%ext.untrusted%"
+    },
+    "virtualWorkspaces": false
+  },
+  "extensionKind": [
+    "workspace"
+  ]
+}

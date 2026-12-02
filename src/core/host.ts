@@ -1,0 +1,152 @@
+// The Host interface isolates the core (git logic, operations, view backends) from the IDE.
+// The VS Code extension implements it with the vscode API; the dev harness implements it for a plain browser.
+import { LogFilter } from './git/types';
+
+export type Danger = 0 | 1 | 2; // 0 = safe, 1 = changes history or needs care, 2 = can lose work
+
+export interface Fact {
+  kind: 'ok' | 'info' | 'warn' | 'danger';
+  text: string;
+  /** Extra lines shown as a sub-list (e.g. commit subjects). */
+  items?: string[];
+}
+
+export interface Zones {
+  work?: string[];
+  stage?: string[];
+  local?: string[];
+  remote?: string[];
+  stash?: string[];
+}
+
+/**
+ * Before/after picture.
+ * graph: mini commit graphs written in a compact notation, see web/diagram.ts.
+ * zones: where the changes live (working folder / selected for commit / local history / server).
+ */
+export type Diagram =
+  | { type: 'graph'; before: string; after: string; note?: string }
+  | { type: 'zones'; before: Zones; after: Zones; note?: string };
+
+export interface FieldOption {
+  value: string;
+  label: string;
+  hint?: string;
+  danger?: boolean;
+}
+
+export interface Field {
+  id: string;
+  type: 'text' | 'textarea' | 'checkbox' | 'radio' | 'select';
+  label: string;
+  value: string | boolean;
+  options?: FieldOption[];
+  placeholder?: string;
+  hint?: string;
+  /** Validation rule. */
+  check?: 'branch' | 'tag' | 'required';
+  /** Names that are already used (for 'branch'/'tag' checks). */
+  taken?: string[];
+}
+
+export interface Variant {
+  facts?: Fact[];
+  diagram?: Diagram;
+  command?: string;
+  danger?: Danger;
+  confirm?: string;
+}
+
+export interface CheckList {
+  title: string;
+  items: { id: string; label: string; desc?: string; checked: boolean; disabled?: boolean; sub?: string[]; warn?: string }[];
+}
+
+export interface DialogSpec {
+  /** Operation id (see ops/catalog.ts): used for "don't show again" and the guide link. */
+  op: string;
+  title: string;
+  danger: Danger;
+  /** Plain-language explanation. Supports **bold** and `code`. */
+  intro: string;
+  facts?: Fact[];
+  diagram?: Diagram;
+  fields?: Field[];
+  /** Parts of the dialog that depend on the value of one field. */
+  variants?: { field: string; cases: Record<string, Variant> };
+  list?: CheckList;
+  /** The git command(s) that will run, shown for learning. */
+  command?: string;
+  /** How to undo the operation. */
+  undo?: string;
+  confirm: string;
+  /** The dialog collects required input and cannot be skipped by guidance settings. */
+  required?: boolean;
+}
+
+export interface DialogResult {
+  values: Record<string, string | boolean>;
+  checked: string[];
+  dontShowAgain?: boolean;
+}
+
+export interface PickItem<T> {
+  label: string;
+  description?: string;
+  detail?: string;
+  /** Codicon name without the `codicon-` prefix. */
+  icon?: string;
+  value?: T;
+  separator?: boolean;
+}
+
+export type RevSide = { ref: string } | 'working' | 'empty';
+
+export interface DiffRequest {
+  /** Repository root. */
+  repo: string;
+  path: string;
+  /** Path on the left side when the file was renamed. */
+  orig?: string;
+  left: RevSide;
+  right: RevSide;
+  title?: string;
+  /** Keep the tab open instead of reusing the preview tab. */
+  pin?: boolean;
+}
+
+export interface NotifyAction {
+  label: string;
+  run: () => void | Promise<unknown>;
+}
+
+export interface Host {
+  notify(kind: 'info' | 'warn' | 'error', text: string, actions?: NotifyAction[], detail?: string): void;
+  /** Native modal yes/no question. */
+  confirm(text: string, detail: string, okLabel: string): Promise<boolean>;
+  /** Rich preview dialog with before/after picture. Resolves undefined when cancelled. */
+  dialog(spec: DialogSpec): Promise<DialogResult | undefined>;
+  pick<T>(items: PickItem<T>[], opts: { title?: string; placeholder?: string }): Promise<T | undefined>;
+  input(opts: { title: string; prompt?: string; value?: string; placeholder?: string; password?: boolean; validate?: (v: string) => string | undefined }): Promise<string | undefined>;
+  progress<T>(title: string, task: () => Promise<T>): Promise<T>;
+  openDiff(req: DiffRequest): void;
+  /** Opens several diffs at once (multi-file diff editor). */
+  openChanges(title: string, reqs: DiffRequest[]): void;
+  openFile(abs: string, pin?: boolean): void;
+  /** Opens the 3-way merge editor for a conflicted file. */
+  openMerge(repoRoot: string, relPath: string, ours: string, theirs: string): void;
+  copy(text: string): void;
+  showLog(filter?: LogFilter, select?: { repo: number; hash: string }): void;
+  showCommitView(): void;
+  showGuide(topic?: string): void;
+  /** Saves text to a file chosen by the user. */
+  saveFile(defaultName: string, content: string): Promise<void>;
+  /** Absolute path of the file in the active editor, if any. */
+  activeFile(): string | undefined;
+  getState<T>(key: string, def: T): T;
+  setState(key: string, value: unknown): void;
+  setting<T>(key: string): T;
+  setSetting(key: string, value: unknown): void;
+  /** Moves files to the OS trash. */
+  trash(paths: string[]): Promise<void>;
+}

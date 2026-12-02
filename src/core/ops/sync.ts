@@ -1,0 +1,297 @@
+import { App, explain } from '../app';
+import { GitError } from '../git/exec';
+import { Repo } from '../git/repo';
+import { Fact } from '../host';
+import { t, tn } from '../i18n';
+import { commitList, dirtyCount, headName } from './branch';
+import { opInfo } from './catalog';
+
+export async function fetch(app: App, repos: Repo[] = app.repos.repos, silent = false): Promise<void> {
+  if (!repos.length) return;
+  const failed: string[] = [];
+  let firstError: unknown;
+  await app.host.progress(t('Fetching…'), async () => {
+    await Promise.all(
+      repos.map(async r => {
+        if (!(await r.remotes()).length) return;
+        try {
+          await r.mutate(['fetch', '--all', '--prune']);
+        } catch (e) {
+          failed.push(r.name);
+          firstError ??= e;
+        }
+        await app.repos.refreshNow(r, true);
+      }),
+    );
+  });
+  if (failed.length) {
+    if (!silent) app.host.notify('error', t('Fetch failed for: {0}.', failed.join(', ')) + ' ' + explain(firstError).text, [], firstError instanceof GitError ? firstError.output : undefined);
+    return;
+  }
+  if (silent) return;
+  const behind = repos.filter(r => (r.status?.behind ?? 0) > 0);
+  if (behind.length) {
+    const parts = behind.map(r => (app.multi ? `${r.name}: ` : '') + tn(r.status!.behind, '{n} new commit|{n} new commits'));
+    app.host.notify('info', t('Fetched. The server has news: {0}. Your files are unchanged — press Update to bring the commits in.', parts.join('; ')), [{ label: t('Update Now'), run: () => update(app, behind) }]);
+  } else {
+    app.host.notify('info', t('Fetched. You already have everything from the server.'));
+  }
+}
+
+/** "Update Project": downloads new commits and integrates them into the current branch of every repository. */
+export async function update(app: App, repos: Repo[] = app.repos.repos): Promise<void> {
+  if (!repos.length) return;
+  let method = app.host.setting<string>('updateMethod') || 'ask';
+  if (method === 'ask') {
+    const merge = opInfo('updateMerge', { cur: headName(repos[0]) });
+    const rb = opInfo('updateRebase', { cur: headName(repos[0]) });
+    const res = await app.host.dialog({
+      op: 'update',
+      title: t('Update project'),
+      danger: 0,
+      intro: t('Downloads new commits from the server and brings them into your current branch. If you have commits that are not pushed yet, there are two ways to combine them with the server\'s commits:'),
+      fields: [
+        {
+          id: 'method',
+          type: 'radio',
+          label: t('If both you and the server have new commits'),
+          value: 'merge',
+          options: [
+            { value: 'merge', label: t('Merge (safe default)'), hint: merge.what },
+            { value: 'rebase', label: t('Rebase (linear history)'), hint: rb.what },
+          ],
+        },
+        { id: 'remember', type: 'checkbox', label: t('Remember my choice and do not ask again'), value: true, hint: t('You can change it later: Settings → MegaGit → Update Method.') },
+      ],
+      variants: { field: 'method', cases: { merge: { diagram: merge.diagram, command: 'git fetch\ngit merge origin/<branch>' }, rebase: { diagram: rb.diagram, command: 'git fetch\ngit rebase origin/<branch>' } } },
+      facts: [{ kind: 'ok', text: t('Uncommitted changes are put aside automatically and returned afterwards.') }],
+      undo: merge.undo,
+      confirm: t('Update'),
+      required: true,
+    });
+    if (!res) return;
+    method = String(res.values.method);
+    if (res.values.remember) app.host.setSetting('updateMethod', method);
+  }
+  interface Outcome { repo: Repo; got: number; prev?: string; note?: string; error?: unknown }
+  const outcomes: Outcome[] = [];
+  await app.host.progress(t('Updating…'), async () => {
+    await Promise.all(
+      repos.map(async repo => {
+        const out: Outcome = { repo, got: 0 };
+        outcomes.push(out);
+        try {
+          if (!(await repo.remotes()).length) {
+            out.note = t('no server configured');
+            return;
+          }
+          await repo.mutate(['fetch', '--all', '--prune']);
+          const st = await repo.loadStatus();
+          if (st.state !== 'none') {
+            out.note = t('skipped: an operation is in progress');
+            return;
+          }
+          if (!st.head || !st.upstream) {
+            out.note = st.head ? t('branch is not connected to the server') : t('not on a branch');
+            return;
+          }
+          if (st.behind === 0) return;
+          out.prev = st.oid ?? undefined;
+          if (method === 'rebase') await repo.mutate(['rebase', '--autostash', '@{u}']);
+          else await repo.mutate(['merge', '--no-edit', '--autostash', '@{u}']);
+          out.got = st.behind;
+        } catch (e) {
+          out.error = e;
+        } finally {
+          await app.repos.refreshNow(repo, true);
+        }
+      }),
+    );
+  });
+  outcomes.sort((a, b) => a.repo.id - b.repo.id);
+  const errors = outcomes.filter(o => o.error);
+  for (const o of errors) app.fail(o.error, o.repo);
+  const updated = outcomes.filter(o => o.got > 0);
+  if (updated.length === 1 && outcomes.length === 1) {
+    const o = updated[0];
+    app.done(o.repo, tn(o.got, 'Updated: {n} new commit received.|Updated: {n} new commits received.'), o.prev, [{ label: t('Show in Log'), run: () => app.host.showLog() }]);
+  } else if (updated.length) {
+    app.host.notify('info', t('Updated. New commits: {0}.', updated.map(o => `${o.repo.name} — ${o.got}`).join(', ')), [{ label: t('Show in Log'), run: () => app.host.showLog() }]);
+  } else if (!errors.length) {
+    const notes = outcomes.filter(o => o.note).map(o => `${o.repo.name}: ${o.note}`);
+    app.host.notify('info', t('Everything is up to date.') + (notes.length ? ' (' + notes.join('; ') + ')' : ''));
+  }
+}
+
+interface PushPlan {
+  repo: Repo;
+  branch: string;
+  remote: string;
+  /** Remote branch name. */
+  target: string;
+  setUpstream: boolean;
+  ahead: number;
+  behind: number;
+  subjects: string[];
+}
+
+async function planPush(repo: Repo): Promise<PushPlan | string> {
+  const st = repo.status ?? (await repo.loadStatus());
+  if (!st.head) return t('not on a branch');
+  const remotes = await repo.remotes();
+  if (!remotes.length) return t('no server configured');
+  if (st.upstream) {
+    const slash = st.upstream.indexOf('/');
+    const exists = repo.refs.some(r => r.kind === 'remote' && r.name === st.upstream);
+    const range = exists ? `${st.upstream}..HEAD` : 'HEAD --not --remotes';
+    const ahead = exists ? st.ahead : await repo.count('HEAD --not --remotes');
+    return { repo, branch: st.head, remote: st.upstream.slice(0, slash), target: st.upstream.slice(slash + 1), setUpstream: !exists, ahead, behind: exists ? st.behind : 0, subjects: await listRange(repo, range, ahead) };
+  }
+  const remote = remotes.find(r => r.name === 'origin')?.name ?? remotes[0].name;
+  const res = await repo.read(['rev-list', '--count', 'HEAD', '--not', '--remotes=' + remote], { ok: [128] });
+  const ahead = res.code === 0 ? +res.stdout.trim() : 0;
+  const subj = await repo.read(['log', '--format=%h %s', '-n6', 'HEAD', '--not', '--remotes=' + remote], { ok: [128] });
+  const subjects = subj.stdout.split('\n').filter(Boolean);
+  return { repo, branch: st.head, remote, target: st.head, setUpstream: true, ahead, behind: 0, subjects: ahead > subjects.length ? [...subjects, tn(ahead - subjects.length, '…and {n} more|…and {n} more')] : subjects };
+}
+
+async function listRange(repo: Repo, range: string, total: number): Promise<string[]> {
+  if (range.includes(' ')) {
+    const subj = await repo.read(['log', '--format=%h %s', '-n6', ...range.split(' ')], { ok: [128] });
+    const items = subj.stdout.split('\n').filter(Boolean);
+    return total > items.length ? [...items, tn(total - items.length, '…and {n} more|…and {n} more')] : items;
+  }
+  return commitList(repo, range, total);
+}
+
+export async function push(app: App, repos: Repo[] = app.repos.repos): Promise<void> {
+  if (!repos.length) return;
+  const plans: PushPlan[] = [];
+  const skipped: string[] = [];
+  for (const r of repos) {
+    const p = await planPush(r);
+    if (typeof p === 'string') skipped.push(`${r.name}: ${p}`);
+    else plans.push(p);
+  }
+  const useful = plans.filter(p => p.ahead > 0 || p.setUpstream);
+  if (!useful.length) {
+    if (plans.length === 0 && skipped.length) {
+      app.host.notify('warn', t('Nothing can be pushed: {0}.', skipped.join('; ')), [{ label: t('How to connect a server'), run: () => app.host.showGuide('remote') }]);
+    } else {
+      app.host.notify('info', t('Nothing to push: the server already has all your commits.'));
+    }
+    return;
+  }
+  const info = opInfo('push');
+  const facts: Fact[] = [];
+  if (useful.some(p => p.behind > 0)) {
+    facts.push({ kind: 'warn', text: t('Some branches are behind the server (marked below). Git will reject their push — press Update first, then push.') });
+  }
+  if (useful.some(p => p.setUpstream)) {
+    facts.push({ kind: 'info', text: t('Branches that are not on the server yet will be created there and connected to your local branch.') });
+  }
+  const res = await app.preview({
+    op: 'push',
+    title: t('Push commits'),
+    danger: 0,
+    intro: info.what,
+    facts,
+    diagram: info.diagram,
+    list: {
+      title: t('What will be pushed'),
+      items: useful.map(p => ({
+        id: String(p.repo.id),
+        label: (app.multi ? p.repo.name + ':  ' : '') + `${p.branch} → ${p.remote}/${p.target}`,
+        desc: p.ahead ? tn(p.ahead, '{n} commit|{n} commits') : t('new branch, no new commits'),
+        checked: p.behind === 0,
+        sub: p.subjects,
+        warn: p.behind ? tn(p.behind, 'behind the server by {n} commit — update first|behind the server by {n} commits — update first') : undefined,
+      })),
+    },
+    fields: [{ id: 'tags', type: 'checkbox', label: t('Push tags too'), value: false, hint: t('Also uploads version tags you created locally.') }],
+    command: 'git push <remote> <branch>',
+    undo: info.undo,
+    confirm: t('Push'),
+    required: true,
+  });
+  if (!res) return;
+  const chosen = useful.filter(p => res.checked.includes(String(p.repo.id)));
+  if (!chosen.length) return;
+  await runPush(app, chosen, !!res.values.tags, false);
+}
+
+async function runPush(app: App, plans: PushPlan[], tags: boolean, force: boolean): Promise<void> {
+  const results: { plan: PushPlan; error?: unknown }[] = [];
+  await app.host.progress(t('Pushing…'), async () => {
+    await Promise.all(
+      plans.map(async plan => {
+        const args = ['push'];
+        if (force) args.push('--force-with-lease');
+        if (tags) args.push('--follow-tags');
+        if (plan.setUpstream) args.push('--set-upstream');
+        args.push(plan.remote, `${plan.branch}:${plan.target}`);
+        try {
+          await plan.repo.mutate(args);
+          results.push({ plan });
+        } catch (e) {
+          results.push({ plan, error: e });
+        }
+        await app.repos.refreshNow(plan.repo, true);
+      }),
+    );
+  });
+  const okList = results.filter(r => !r.error);
+  for (const r of results.filter(x => x.error)) {
+    const ex = explain(r.error);
+    const detail = r.error instanceof GitError ? r.error.output : undefined;
+    if (ex.kind === 'rejected') {
+      app.host.notify('warn', app.label(r.plan.repo) + ex.text, [
+        { label: t('Update and Push Again'), run: async () => { await update(app, [r.plan.repo]); if ((r.plan.repo.status?.behind ?? 0) === 0 && r.plan.repo.status?.state === 'none') await push(app, [r.plan.repo]); } },
+        { label: t('Force Push…'), run: () => forcePush(app, r.plan.repo) },
+      ], detail);
+    } else {
+      app.fail(r.error, r.plan.repo);
+    }
+  }
+  if (okList.length) {
+    const total = okList.reduce((n, r) => n + r.plan.ahead, 0);
+    app.host.notify('info', okList.length === 1
+      ? app.label(okList[0].plan.repo) + tn(total, 'Pushed {n} commit to {0}.|Pushed {n} commits to {0}.', `${okList[0].plan.remote}/${okList[0].plan.target}`)
+      : tn(total, 'Pushed {n} commit in {0} repositories.|Pushed {n} commits in {0} repositories.', okList.length));
+  }
+}
+
+export async function forcePush(app: App, repo: Repo): Promise<void> {
+  const plan = await planPush(repo);
+  if (typeof plan === 'string') {
+    app.host.notify('warn', app.label(repo) + t('Cannot push: {0}.', plan));
+    return;
+  }
+  const info = opInfo('forcePush', { cur: plan.branch });
+  const facts: Fact[] = [];
+  if (plan.behind > 0) {
+    facts.push({ kind: 'danger', text: tn(plan.behind, '{n} commit will be REMOVED from the server branch:|{n} commits will be REMOVED from the server branch:'), items: await commitList(repo, `HEAD..${plan.remote}/${plan.target}`, plan.behind) });
+  } else {
+    facts.push({ kind: 'ok', text: t('The server has no commits that you lack, so nothing will be removed. A normal push would work too.') });
+  }
+  facts.push({ kind: 'warn', text: t('Never force-push shared branches like main or develop. Teammates who already pulled the old commits will get confusing errors.') });
+  const res = await app.preview({
+    op: 'forcePush',
+    title: t('Force push {0}', plan.branch),
+    danger: 2,
+    intro: info.what,
+    facts,
+    diagram: info.diagram,
+    command: `git push --force-with-lease ${plan.remote} ${plan.branch}:${plan.target}`,
+    undo: info.undo,
+    confirm: t('Force Push'),
+  });
+  if (!res) return;
+  await runPush(app, [plan], false, true);
+}
+
+/** Uncommitted-changes fact, reused by several dialogs. */
+export function dirtyFact(repo: Repo): Fact | undefined {
+  const n = dirtyCount(repo);
+  return n ? { kind: 'info', text: tn(n, 'You have {n} uncommitted changed file.|You have {n} uncommitted changed files.') } : undefined;
+}

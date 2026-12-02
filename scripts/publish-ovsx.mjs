@@ -20,6 +20,7 @@ if (!existsSync(join(root, vsix))) {
 }
 
 console.log(`Publishing ${vsix} to Open VSX (namespace "${pkg.publisher}")...`);
-const ovsx = join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'ovsx.cmd' : 'ovsx');
-const r = spawnSync(ovsx, ['publish', vsix], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
+// Run the ovsx CLI through node directly: no shell, so paths with spaces ("AI Stuff") stay intact.
+const ovsx = join(root, 'node_modules', 'ovsx', 'bin', 'ovsx');
+const r = spawnSync(process.execPath, [ovsx, 'publish', vsix], { cwd: root, stdio: 'inherit' });
 process.exit(r.status ?? 1);

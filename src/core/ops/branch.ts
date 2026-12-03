@@ -335,7 +335,7 @@ export async function deleteBranch(app: App, repo: Repo, name: string): Promise<
     await repo.mutate(['branch', '-D', name]);
     if (res.values.remote && ref.upstream) {
       const slash = ref.upstream.indexOf('/');
-      await repo.mutate(['push', ref.upstream.slice(0, slash), '--delete', ref.upstream.slice(slash + 1)]);
+      await repo.net(['push', ref.upstream.slice(0, slash), '--delete', ref.upstream.slice(slash + 1)]);
     }
     return true;
   });
@@ -524,7 +524,7 @@ export async function moveToNewBranch(app: App, repo: Repo): Promise<void> {
     if (pushIt) {
       // A failed push must not hide that the commits are already safe on the new branch.
       try {
-        await repo.mutate(['push', '--set-upstream', remote, `${name}:${name}`]);
+        await repo.net(['push', '--set-upstream', remote, `${name}:${name}`]);
         pushed = true;
       } catch (e) {
         app.fail(e, repo);

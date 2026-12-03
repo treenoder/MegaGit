@@ -4,6 +4,7 @@ import * as path from 'path';
 import { App } from '../app';
 import { GitError, chunkPaths } from '../git/exec';
 import { parseNameStatus } from '../git/parse';
+import { uncommittedPatch } from '../git/patch';
 import { Repo } from '../git/repo';
 import { FileChange } from '../git/types';
 import { DiffRequest, Fact, PickItem } from '../host';
@@ -29,13 +30,16 @@ export async function rollback(app: App, repo: Repo, files: FileChange[]): Promi
   if (untracked.length) {
     facts.push({ kind: 'warn', text: tn(untracked.length, '{n} unversioned file will be moved to the Recycle Bin (you can restore it from there):|{n} unversioned files will be moved to the Recycle Bin (you can restore them from there):'), items: clip(untracked.map(f => f.path), 6) });
   }
+  // The very lines that are about to be deleted: nobody should have to confirm a loss they cannot see.
+  const patch = hasHead ? await uncommittedPatch(repo, restore.flatMap(f => (f.orig ? [f.path, f.orig] : [f.path])), t('What will be rolled back')) : undefined;
   const res = await app.preview({
     op: 'rollback',
     title: tn(files.length, 'Rollback {n} file|Rollback {n} files'),
     danger: 2,
     intro: info.what,
     facts,
-    diagram: restore.length ? info.diagram : undefined,
+    patch,
+    diagram: restore.length && !patch ? info.diagram : undefined,
     command: restore.length ? 'git restore --source=HEAD --staged --worktree -- <files>' : undefined,
     undo: info.undo,
     confirm: t('Rollback'),

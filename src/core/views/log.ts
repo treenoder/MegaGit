@@ -270,7 +270,7 @@ export class LogBackend {
         return;
       }
       case 'refresh':
-        await app.repos.refreshAll();
+        await app.repos.refreshAll(true);
         return;
       case 'state':
         app.host.setState('log.' + p.key, p.value);

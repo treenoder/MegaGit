@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.3
+
+- **Much less work in the background, and no more flickering spinners.**
+  - MegaGit re‑reads a repository only when something that matters to Git has changed. Files an IDE keeps writing inside `.git` (Cursor's own index, the file‑system monitor), growing logs and build output in ignored folders no longer cause a re‑read.
+  - A routine re‑read is silent: the spinner and the progress line appear only for the first read and for the Refresh button, and the list of changes is redrawn only when it has really changed.
+  - MegaGit does not re‑read a repository in answer to its own operation, and a burst of file changes is answered after at most 1.5 seconds instead of waiting for silence.
+- **A slow server does not hold up local work.** Fetch and push wait in a queue of their own: ticking, committing and switching branches go on while the network is busy.
+- **Tick boxes in the diff answer at once.** A tick made in the Commit view or in the diff is drawn immediately and confirmed by Git afterwards. The marks are no longer lost when several updates come one after another.
+- **A click on the line number next to a tick box ticks that block.** (Editors still do not let extensions make the box in the margin itself clickable.) The hover with the *Tick* / *Untick* link no longer flickers.
+- **Rollback shows what will be rolled back**: for every file, the lines you added (they will be deleted) and the lines you removed or changed (they will come back).
+- Ticking or unticking many files at once is one Git command.
+- Before a commit only the repositories that have ticked files are re‑read.
+
 ## 0.3.2
 
 - **Update a branch you are not on.** Right‑click a branch in the Log or in Branches → *Update*: its new commits are downloaded and the branch moves forward to them, while you stay on your current branch and your files are not touched. If the branch has commits of its own and the server has new ones, MegaGit says so and offers *Checkout and Update*; a branch that is open in another folder or was deleted on the server is explained as well. The notification has *Undo*.

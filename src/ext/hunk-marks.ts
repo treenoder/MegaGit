@@ -1,9 +1,10 @@
 // Partial commit in the diff editor. Every block of changes gets a tick box in the margin:
 // a ticked block (it goes into the next commit) also gets a blue bar along its lines.
-// The editor margin cannot be clicked by an extension, so a block is ticked from the hint over its first line,
-// from the menu of the line number, from the editor menu or with a key — all of them run megagit.toggleHunkAt.
+// The editor margin itself cannot be clicked by an extension. A block is ticked with a click on the line number
+// next to its box, from the hint over its first line, from the menu of the line number, from the editor menu or
+// with a key — all of them end in megagit.toggleHunkAt.
 import * as vscode from 'vscode';
-import { App } from '../core/app';
+import { App, TickEvent } from '../core/app';
 import { HunkBlock, fileHunks, hunkBlocks, toggleHunk } from '../core/git/hunks';
 import { Repo } from '../core/git/repo';
 import { FileChange } from '../core/git/types';
@@ -22,10 +23,14 @@ interface Marks extends Target {
   blocks: HunkBlock[];
   /** The file can be committed in parts (it is modified, not new, deleted or renamed). */
   canToggle: boolean;
+  /** What is drawn, to leave the editor alone when nothing changed. */
+  drawn?: string;
 }
 
 export const TOGGLE_COMMAND = 'megagit.toggleHunkAt';
 const KEY = process.platform === 'darwin' ? '⌃⌥X' : 'Alt+X';
+/** Selection changes closer together than this belong to one gesture (a double click, a drag). */
+const GESTURE_MS = 600;
 
 /** The same rule as in the Commit view: only a modified file opens into blocks. */
 const canSplit = (f: FileChange) => f.kind === 'tracked' && !f.orig && (f.x === 'M' || f.y === 'M');
@@ -45,7 +50,12 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
   const boxOn = box('hunk-on.svg');
   const boxOff = box('hunk-off.svg');
   const marked = new Map<vscode.TextEditor, Marks>();
-  let run = 0;
+  /** Repositories where a tick is on its way to git: their marks already show the result and wait for git to confirm it. */
+  const ticking = new Map<string, number>();
+  /** Grows with every tick: what was read from git before it is out of date. */
+  let epoch = 0;
+  let running = false;
+  let again = false;
 
   function target(uri: vscode.Uri): Target | undefined {
     if (uri.scheme === 'file') {
@@ -91,20 +101,29 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
         ? t('**Ticked**: this change goes into the next commit.') + ' ' + link('$(close) ' + t('Untick'))
         : t('**Not ticked**: this change stays out of the next commit.') + ' ' + link('$(check) ' + t('Tick')),
     );
-    md.appendMarkdown('\n\n' + t('Also: right-click the line number, or press {0} with the cursor on the change.', KEY));
+    md.appendMarkdown('\n\n' + t('Also: click the line number next to the box, or press {0} with the cursor on the change.', KEY));
     return md;
   }
 
   function show(editor: vscode.TextEditor, m: Marks): void {
     const doc = editor.document;
-    marked.set(editor, m);
+    const drawn = JSON.stringify([m.canToggle, m.blocks]);
+    const same = marked.get(editor)?.drawn === drawn;
+    marked.set(editor, { ...m, drawn });
+    // Drawing the same marks again would make an open hint flicker.
+    if (same) return;
     editor.setDecorations(bar, m.blocks.filter(b => b.staged && b.own).map(b => new vscode.Range(b.first, 0, b.last, 0)));
     // A line holds one box: where a ticked block was edited again, the newer (unticked) edit is the one to decide about.
     const taken = new Set(m.blocks.filter(b => !b.staged).map(b => b.first));
+    const seen = new Set<number>();
     // The hint appears over the first line of a block only: it must not get in the way of reading the code.
-    const boxes = (on: boolean) => m.blocks.filter(b => b.staged === on && !(on && taken.has(b.first))).map(b => ({ range: doc.lineAt(b.first).range, hoverMessage: hint(m, b) }));
+    const boxes = (on: boolean) =>
+      m.blocks
+        .filter(b => b.staged === on && !(on && taken.has(b.first)) && b.first < doc.lineCount && !seen.has(b.first) && !!seen.add(b.first))
+        .map(b => ({ range: doc.lineAt(b.first).range, hoverMessage: hint(m, b) }));
+    const off = boxes(false);
     editor.setDecorations(boxOn, boxes(true));
-    editor.setDecorations(boxOff, boxes(false));
+    editor.setDecorations(boxOff, off);
   }
 
   function context(): void {
@@ -112,8 +131,9 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
     void vscode.commands.executeCommand('setContext', 'megagit.diffBlocks', !!m?.canToggle && m.blocks.length > 0);
   }
 
-  async function refresh(): Promise<void> {
-    const id = ++run;
+  /** One look at git for every diff on screen. */
+  async function pass(): Promise<void> {
+    const started = epoch;
     const editors = vscode.window.visibleTextEditors;
     for (const e of [...marked.keys()]) if (!editors.includes(e)) marked.delete(e);
     const diffs = inDiff();
@@ -125,6 +145,8 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
         const uri = doc.uri.toString();
         // Unsaved text has other line numbers than the file Git sees: the marks come back after saving.
         const tg = diffs.has(uri) && !doc.isDirty ? target(doc.uri) : undefined;
+        // A tick is on its way to git: the marks show its result already, and git is asked when it has arrived.
+        if (tg && ticking.has(tg.repo.root)) return;
         const file = tg?.repo.status?.files.find(f => f.kind === 'tracked' && (f.path === tg.path || f.orig === tg.path));
         const canToggle = !!file && canSplit(file);
         // A file that cannot be split is marked only while something of it is ticked (index status letter).
@@ -138,16 +160,60 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
         const anchors = tg.side === 'working' && !!original && !open.has(original);
         let blocks = hunkBlocks(await job, tg.side, doc.lineCount, anchors);
         if (!canToggle) blocks = blocks.filter(b => b.staged);
-        // A newer refresh has started, or the editor is gone, while Git was answering.
-        if (id !== run || !vscode.window.visibleTextEditors.includes(editor)) return;
+        // Something was ticked, or the editor is gone, while Git was answering: this answer is out of date.
+        if (started !== epoch || ticking.has(tg.repo.root) || !vscode.window.visibleTextEditors.includes(editor) || doc.isDirty) return;
         if (!blocks.length) return clear(editor);
         show(editor, { ...tg, blocks, canToggle });
       }),
     );
-    if (id === run) context();
   }
 
-  const schedule = debounce(() => void refresh().catch(() => undefined), 80);
+  /** Brings the marks up to date. Requests made while git is answering are served by one more look afterwards, never dropped. */
+  async function refresh(): Promise<void> {
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      do {
+        again = false;
+        await pass().catch(() => undefined);
+      } while (again);
+    } finally {
+      running = false;
+    }
+    context();
+  }
+
+  const schedule = debounce(() => void refresh(), 60);
+
+  /** A tick box was clicked (here or in the Commit view): the marks change at once, git confirms later. */
+  function onTick(e: TickEvent): void {
+    const root = e.repo.root;
+    if (e.phase === 'end') {
+      const left = (ticking.get(root) ?? 1) - 1;
+      if (left > 0) ticking.set(root, left);
+      else ticking.delete(root);
+      if (left <= 0) void refresh();
+      return;
+    }
+    ticking.set(root, (ticking.get(root) ?? 0) + 1);
+    epoch++;
+    for (const [editor, m] of [...marked]) {
+      if (m.repo.root !== root) continue;
+      if (e.hunk) {
+        if (m.path !== e.path) continue;
+        const hunk = e.hunk;
+        show(editor, { ...m, blocks: m.blocks.map(b => (b.range === hunk.range && b.staged === hunk.staged ? { ...b, staged: !b.staged } : b)) });
+      } else if (e.paths?.some(p => p === m.path || (p.endsWith('/') && m.path.startsWith(p)))) {
+        // A file that goes into the commit only as a whole has marks only while it is ticked.
+        if (m.canToggle) show(editor, { ...m, blocks: m.blocks.map(b => ({ ...b, staged: !!e.on })) });
+        else if (!e.on) clear(editor);
+      }
+    }
+    context();
+  }
 
   /** Ticks or unticks a block: from the hint (the block is given), or the one on a line of an editor. */
   async function toggleAt(arg?: unknown): Promise<void> {
@@ -173,12 +239,42 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
       block = here.find(b => !b.staged) ?? here[0];
     }
     if (!repo || !block) return;
+    const tick = { repo, path, hunk: { staged: block.staged, range: block.range } };
+    app.onTick.fire({ phase: 'start', ...tick });
     try {
-      if (!(await toggleHunk(repo, path, block))) app.host.notify('info', t('This change is no longer there: the file has changed. The marks are refreshed.'));
+      await app.repos.ready(repo);
+      if (!(await toggleHunk(repo, path, tick.hunk))) app.host.notify('info', t('This change is no longer there: the file has changed. The marks are refreshed.'));
     } catch (e) {
       app.fail(e, repo);
     }
+    app.onTick.fire({ phase: 'end', ...tick });
     await app.repos.refreshNow(repo, false);
+  }
+
+  // A click on a line number selects that whole line; on the line that carries a tick box it also ticks the block.
+  const lastMove = new WeakMap<vscode.TextEditor, number>();
+  function onSelection(e: vscode.TextEditorSelectionChangeEvent): void {
+    const editor = e.textEditor;
+    const now = Date.now();
+    const before = lastMove.get(editor) ?? 0;
+    lastMove.set(editor, now);
+    if (e.kind !== vscode.TextEditorSelectionChangeKind.Mouse || e.selections.length !== 1 || now - before < GESTURE_MS) return;
+    const m = marked.get(editor);
+    if (!m?.canToggle) return;
+    const s = e.selections[0];
+    const doc = editor.document;
+    const line = s.start.line;
+    const whole =
+      !s.isEmpty &&
+      s.start.character === 0 &&
+      ((s.end.line === line + 1 && s.end.character === 0) || (s.end.line === line && line === doc.lineCount - 1 && s.end.character === doc.lineAt(line).text.length));
+    if (!whole) return;
+    const here = m.blocks.filter(b => b.first === line);
+    const block = here.find(b => !b.staged) ?? here[0];
+    if (!block) return;
+    // The line stays under the cursor but is not left selected: the click was meant for the box.
+    editor.selection = new vscode.Selection(line, 0, line, 0);
+    void toggleAt({ repo: m.repo.id, path: m.path, staged: block.staged, range: block.range });
   }
 
   ctx.subscriptions.push(
@@ -186,10 +282,12 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
     boxOn,
     boxOff,
     vscode.commands.registerCommand(TOGGLE_COMMAND, toggleAt),
+    { dispose: app.onTick.on(onTick) },
     { dispose: app.repos.onStatus.on(schedule) },
     { dispose: app.repos.onRepos.on(schedule) },
     vscode.window.onDidChangeVisibleTextEditors(schedule),
     vscode.window.onDidChangeActiveTextEditor(context),
+    vscode.window.onDidChangeTextEditorSelection(onSelection),
     vscode.window.tabGroups.onDidChangeTabs(schedule),
     vscode.workspace.onDidSaveTextDocument(schedule),
     vscode.workspace.onDidChangeTextDocument(e => {
@@ -197,6 +295,8 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
       if (!e.contentChanges.length) return;
       for (const editor of vscode.window.visibleTextEditors) if (editor.document === e.document) clear(editor);
       context();
+      // Not typing: the file was changed on disk (by a tool, an agent, a checkout) and loaded again.
+      if (!e.document.isDirty) schedule();
     }),
   );
   schedule();

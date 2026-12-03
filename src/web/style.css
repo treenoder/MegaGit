@@ -332,6 +332,19 @@ body.no-repo .commit-box, body.no-repo .commit .toolbar, body.no-repo .changes {
 .fact-danger { font-weight: 500; }
 .fact-items { margin: 3px 0 0; padding: 0 0 0 2px; list-style: none; font-family: var(--vscode-editor-font-family, monospace); font-size: 0.9em; color: var(--mg-dim); font-weight: 400; }
 .fact-items li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 560px; }
+.patch { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.patch h3 { margin-bottom: 0; }
+.patch-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 0.9em; }
+.patch-legend .pl-add, .patch-legend .pl-del { background: none; }
+.patch-file { border: 1px solid var(--mg-border); border-radius: 4px; overflow: hidden; min-width: 0; }
+.patch-name { display: flex; align-items: center; gap: 6px; padding: 3px 8px; background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent); overflow-wrap: anywhere; }
+.patch-name .dim { font-size: 0.9em; }
+.patch-lines { max-height: 220px; overflow: auto; font-family: var(--vscode-editor-font-family, monospace); font-size: var(--vscode-editor-font-size, 0.92em); line-height: 1.45; }
+.pl { display: flex; min-width: max-content; white-space: pre; padding: 0 8px 0 0; }
+.pl-sign { width: 18px; flex: none; text-align: center; opacity: 0.8; user-select: none; }
+.pl-add { color: var(--mg-added); background: color-mix(in srgb, var(--mg-added) 12%, transparent); }
+.pl-del { color: var(--mg-deleted); background: color-mix(in srgb, var(--mg-deleted) 12%, transparent); }
+.pl-hunk { color: var(--mg-dim); padding: 1px 8px; font-size: 0.9em; background: color-mix(in srgb, var(--vscode-foreground) 4%, transparent); }
 .checklist { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--mg-border); border-radius: 4px; padding: 5px 8px; max-height: 240px; overflow: auto; }
 .cl-item { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; }
 .cl-item input { margin-top: 3px; }

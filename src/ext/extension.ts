@@ -94,8 +94,10 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const watchGitDirs = () => {
     gitWatchers.forEach(d => d.dispose());
     gitWatchers = [];
-    for (const repo of app.repos.repos) {
-      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(repo.gitDir), '**'));
+    // A worktree keeps its branches in the git directory of the main repository: that one is watched too.
+    const dirs = new Set(app.repos.repos.flatMap(r => [r.gitDir, r.commonDir]));
+    for (const dir of dirs) {
+      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), '**'));
       const on = (uri: vscode.Uri) => app.repos.fsEvent(uri.fsPath);
       gitWatchers.push(w, w.onDidChange(on), w.onDidCreate(on), w.onDidDelete(on));
     }
@@ -287,7 +289,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   cmd('megagit.tutorialExit', () => tutorial?.exit());
   // Diagnostics (not shown in the palette): what the tutorial page would ask for.
   cmd('megagit.debugTutorial', (method: string, params?: Record<string, unknown>) => tutorial?.handle(method, params ?? {}));
-  cmd('megagit.refresh', () => app.repos.refreshAll());
+  cmd('megagit.refresh', () => app.repos.refreshAll(true));
   cmd('megagit.rescan', async () => {
     await discover();
     host.notify('info', t('Found repositories: {0}', app.repos.repos.length));

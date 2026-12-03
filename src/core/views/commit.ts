@@ -41,13 +41,22 @@ const CHANGING = new Set(['toggle', 'toggleHunk', 'commit', 'action', 'generateM
 export class CommitBackend {
   private subs: (() => void)[] = [];
   private remotes = new Map<number, boolean>();
+  /** What the view was last told about each repository. */
+  private sent = new Map<number, string>();
 
   constructor(
     private readonly app: App,
     private readonly post: (event: string, data: unknown) => void,
   ) {
     this.subs.push(
-      app.repos.onStatus.on(repo => this.post('status', this.state(repo))),
+      app.repos.onStatus.on(repo => {
+        // Most re-reads find what was there before: the view is then only told that the files may have new content.
+        const state = this.state(repo);
+        const key = JSON.stringify(state);
+        if (this.sent.get(repo.id) === key) return this.post('touch', repo.id);
+        this.sent.set(repo.id, key);
+        this.post('status', state);
+      }),
       app.repos.onBusy.on(repo => this.post('busy', { id: repo.id, busy: app.repos.isBusy(repo) })),
       app.repos.onRefs.on(repo => this.remotes.set(repo.id, repo.refs.some(r => r.kind === 'remote'))),
       app.repos.onRepos.on(() => this.post('init', this.init())),
@@ -72,8 +81,11 @@ export class CommitBackend {
 
   init(): CommitInit {
     const host = this.app.host;
+    const repos = this.app.repos.repos.map(r => this.state(r));
+    this.sent.clear();
+    for (const s of repos) this.sent.set(s.info.id, JSON.stringify(s));
     return {
-      repos: this.app.repos.repos.map(r => this.state(r)),
+      repos,
       lang: getLang(),
       ops: allOps(),
       messages: host.getState<string[]>('messages', []),
@@ -92,7 +104,10 @@ export class CommitBackend {
     if (CHANGING.has(method)) {
       const ctxRepo = (p.ctx as ActionContext | undefined)?.repo;
       const target = repo ?? (typeof ctxRepo === 'number' ? app.repos.get(ctxRepo) : undefined);
-      await Promise.all((target ? [target] : method === 'commit' ? app.repos.repos : []).map(r => app.repos.ready(r)));
+      const repos = target ? [target] : method === 'commit' ? app.repos.repos : [];
+      await Promise.all(repos.map(r => app.repos.ready(r)));
+      // The view has drawn the expected result already; whatever git says next is sent in full, so that a refusal is seen.
+      for (const r of repos) this.sent.delete(r.id);
     }
     switch (method) {
       case 'init':
@@ -101,12 +116,15 @@ export class CommitBackend {
         // Tick / untick files: checked = "goes into the next commit" (git index).
         if (!repo) return;
         const paths = p.paths as string[];
+        const tick = { repo, paths, on: !!p.on };
+        app.onTick.fire({ phase: 'start', ...tick });
         try {
           if (p.on) await repo.stage(paths);
           else await repo.unstage(paths);
         } catch (e) {
           app.fail(e, repo);
         }
+        app.onTick.fire({ phase: 'end', ...tick });
         await app.repos.refreshNow(repo, false);
         return;
       }
@@ -132,13 +150,17 @@ export class CommitBackend {
       case 'toggleHunk': {
         // Partial commit: tick / untick one block of changes inside a file.
         if (!repo) return [];
+        const tick = { repo, path: p.path as string, hunk: p.hunk as { staged: boolean; range: string } };
+        app.onTick.fire({ phase: 'start', ...tick });
         try {
-          await toggleHunk(repo, p.path as string, p.hunk as { staged: boolean; range: string });
+          await toggleHunk(repo, tick.path, tick.hunk);
         } catch (e) {
           app.fail(e, repo);
         }
-        await app.repos.refreshNow(repo, false);
-        return fileHunks(repo, p.path as string);
+        app.onTick.fire({ phase: 'end', ...tick });
+        // The blocks are what the view waits for; the list of files follows by itself.
+        void app.repos.refreshNow(repo, false);
+        return fileHunks(repo, tick.path);
       }
       case 'commit':
         return commit(app, p as unknown as CommitRequest);
@@ -156,7 +178,7 @@ export class CommitBackend {
         await runAction(app, p.id as string, p.ctx as ActionContext);
         return;
       case 'refresh':
-        await app.repos.refreshAll();
+        await app.repos.refreshAll(true);
         return;
       case 'state':
         app.host.setState('commit.' + p.key, p.value);

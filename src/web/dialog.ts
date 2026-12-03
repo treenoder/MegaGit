@@ -1,6 +1,6 @@
 // Preview dialog: explains an operation, shows before/after, collects options, and confirms.
-import { DialogResult, DialogSpec, Fact, Field, TodoAction, TodoItem, Variant } from '../core/host';
-import { t } from '../core/i18n';
+import { DialogResult, DialogSpec, Fact, Field, PatchPreview, TodoAction, TodoItem, Variant } from '../core/host';
+import { t, tn } from '../core/i18n';
 import { renderDiagram } from './diagram';
 import { clear, dangerBadge, h, icon, rich } from './ui';
 
@@ -28,6 +28,33 @@ function factList(facts: Fact[]): HTMLElement {
     ul.append(li);
   }
   return ul;
+}
+
+/** The changes an operation is about, as a diff: removed lines in red, added lines in green. */
+function patchView(patch: PatchPreview): HTMLElement {
+  const sec = h('div', { class: 'dlg-section patch' }, h('h3', null, patch.title));
+  sec.append(
+    h(
+      'div',
+      { class: 'patch-legend' },
+      h('span', { class: 'pl-add' }, '+ ' + t('lines you added: they will be deleted')),
+      h('span', { class: 'pl-del' }, '− ' + t('lines you removed or changed: they will come back')),
+    ),
+  );
+  for (const f of patch.files) {
+    const note = f.binary ? t('binary file: no text to show') : f.deleted ? t('deleted file: it will come back') : f.added ? t('new file') : '';
+    const box = h('div', { class: 'patch-file' }, h('div', { class: 'patch-name' }, icon('file'), h('b', null, f.from ? `${f.from} → ${f.path}` : f.path), note ? h('span', { class: 'dim' }, note) : null));
+    const lines = h('div', { class: 'patch-lines' });
+    for (const l of f.lines) {
+      if (l.sign === '@') lines.append(h('div', { class: 'pl pl-hunk' }, t('Line {0}', l.text)));
+      else lines.append(h('div', { class: 'pl' + (l.sign === '+' ? ' pl-add' : l.sign === '-' ? ' pl-del' : '') }, h('span', { class: 'pl-sign' }, l.sign === '-' ? '−' : l.sign), h('span', { class: 'pl-text' }, l.text.replace(/\t/g, '    ') || ' ')));
+    }
+    if (f.more) lines.append(h('div', { class: 'pl pl-hunk' }, tn(f.more, '…and {n} more line|…and {n} more lines')));
+    if (f.lines.length || f.more) box.append(lines);
+    sec.append(box);
+  }
+  if (patch.more) sec.append(h('div', { class: 'dim' }, tn(patch.more, '…and {n} more file|…and {n} more files')));
+  return sec;
 }
 
 /**
@@ -151,6 +178,8 @@ export function mountDialog(root: HTMLElement, spec: DialogSpec, done: (res: Dia
   body.append(rich(spec.intro, 'p'));
   body.lastElementChild!.classList.add('dlg-intro');
   body.append(dynamic);
+
+  if (spec.patch) body.append(patchView(spec.patch));
 
   if (spec.list) {
     const sec = h('div', { class: 'dlg-section' }, h('h3', null, spec.list.title));

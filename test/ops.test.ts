@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { checkout, deleteBranch, merge, newBranch, rebase } from '../src/core/ops/branch';
+import { uncommittedPatch } from '../src/core/git/patch';
 import { commit } from '../src/core/ops/commit';
 import { acceptSide, rollback, stashApply, stashSave } from '../src/core/ops/files';
 import { cherryPick, drop, reset, revert, reword, squash, undoCommit } from '../src/core/ops/history';
@@ -296,6 +297,35 @@ test('rollback: restores edits, keeps added files as unversioned, trashes untrac
   assert.ok(!existsSync(path.join(dir, 'junk.txt')));
   assert.equal(host.dialogs[0].danger, 2);
   assert.deepEqual(repo.status!.files.map(f => `${f.kind}:${f.path}`), ['untracked:added.txt']);
+  // The dialog shows the very lines that are lost, not only the names of the files.
+  const patch = host.dialogs[0].patch!;
+  assert.deepEqual(patch.files.map(f => f.path).sort(), ['a.txt', 'del.txt']);
+  const a = patch.files.find(f => f.path === 'a.txt')!;
+  assert.deepEqual(a.lines, [{ sign: '@', text: '1' }, { sign: '-', text: 'a' }, { sign: '+', text: 'edited' }]);
+  const del = patch.files.find(f => f.path === 'del.txt')!;
+  assert.equal(del.deleted, true);
+  assert.deepEqual(del.lines.filter(l => l.sign === '-').map(l => l.text), ['d']);
+  assert.equal(patch.more, 0);
+});
+
+test('rollback preview: a long change is cut, binary and renamed files are named', async () => {
+  const dir = initRepo();
+  commitFile(dir, 'long.txt', Array.from({ length: 300 }, (_, i) => 'line ' + i).join('\n') + '\n', 'long');
+  commitFile(dir, 'old-name.txt', 'one\ntwo\nthree\nfour\nfive\n', 'to rename');
+  write(dir, 'pic.bin', 'a\0b');
+  sh(dir, 'add', 'pic.bin');
+  sh(dir, 'commit', '-q', '-m', 'binary');
+  write(dir, 'long.txt', Array.from({ length: 300 }, (_, i) => 'changed ' + i).join('\n') + '\n');
+  write(dir, 'pic.bin', 'a\0c');
+  sh(dir, 'mv', 'old-name.txt', 'new-name.txt');
+  const { repo } = await makeApp(dir);
+  const patch = (await uncommittedPatch(repo, ['long.txt', 'pic.bin', 'new-name.txt', 'old-name.txt'], 'title'))!;
+  const long = patch.files.find(f => f.path === 'long.txt')!;
+  assert.equal(long.lines.length, 80);
+  assert.equal(long.lines.length - 1 + long.more, 600, 'every line is either shown or counted');
+  assert.equal(patch.files.find(f => f.path === 'pic.bin')!.binary, true);
+  assert.equal(patch.files.find(f => f.path === 'new-name.txt')!.from, 'old-name.txt');
+  assert.equal(await uncommittedPatch(repo, [], 'title'), undefined);
 });
 
 test('stash and unstash', async () => {

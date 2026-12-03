@@ -25,7 +25,11 @@ export function rememberMessage(app: App, message: string): void {
 export async function commit(app: App, req: CommitRequest): Promise<boolean> {
   const message = req.message.trim();
   const all = app.repos.repos;
-  await Promise.all(all.map(r => app.repos.refreshNow(r, false)));
+  // Git is asked again about the repositories this commit is likely to take from (something is ticked, a merge is
+  // being finished); with nothing ticked anywhere, about all of them. In a project of thirty repositories the rest
+  // are kept up to date by the file watchers and would only make the commit wait.
+  const likely = all.filter(r => stagedFiles(r).length > 0 || (r.status?.state ?? 'none') !== 'none');
+  await Promise.all((likely.length ? likely : all).map(r => app.repos.refreshNow(r, false)));
 
   let targets = all.filter(r => stagedFiles(r).length > 0);
   const blocked = targets.concat(all.filter(r => r.status?.state === 'merge')).find(r => r.status?.files.some(f => f.kind === 'conflict'));

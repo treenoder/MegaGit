@@ -68,8 +68,9 @@ async function loadHunks(repo: RepoState, f: FileChange): Promise<void> {
   const key = fileKey(repo, f);
   const hunks = await call<Hunk[]>('hunks', { repo: repo.info.id, path: f.path });
   if (!openFiles.has(key)) return;
+  const same = JSON.stringify(hunkCache.get(key)) === JSON.stringify(hunks);
   hunkCache.set(key, hunks);
-  refresh();
+  if (!same) refresh();
 }
 
 function toggleFileOpen(repo: RepoState, f: FileChange): void {
@@ -913,6 +914,11 @@ export function mountCommit(root: HTMLElement): void {
       hunkCache.delete(k);
     }
     refresh();
+  });
+  // Git was asked again and the list of files is the same; the text of an opened file may still have changed.
+  on<number>('touch', id => {
+    const s = states.find(r => r.info.id === id);
+    for (const f of s?.status?.files ?? []) if (openFiles.has(fileKey(s!, f)) && canSplit(f)) void loadHunks(s!, f);
   });
   on<{ id: number; busy: boolean }>('busy', b => {
     const repo = states.find(r => r.info.id === b.id);

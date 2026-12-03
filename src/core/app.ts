@@ -69,6 +69,20 @@ export function isKind(e: unknown, ...kinds: ErrorKind[]): boolean {
   return e instanceof GitError && kinds.includes(explain(e).kind);
 }
 
+/**
+ * A tick box was clicked. 'start' comes before git is asked, so every place that draws ticks (the Commit view,
+ * the marks in the diff editor) can show the result at once; 'end' comes when git has done it (or refused).
+ * Whole files: `paths` (a folder ends with a slash) and `on`. One block of a file: `path` and `hunk`, as it was before the click.
+ */
+export interface TickEvent {
+  phase: 'start' | 'end';
+  repo: Repo;
+  paths?: string[];
+  on?: boolean;
+  path?: string;
+  hunk?: { staged: boolean; range: string };
+}
+
 /** Saved-state key of the statuses remembered between sessions; the number changes with the shape of the data. */
 const STATUS_CACHE = 'statusCache.1';
 
@@ -108,6 +122,9 @@ export class App {
   sandbox = false;
   /** Things the user did, for the tutorial: 'diff', 'log', 'fail:<kind>'… */
   readonly onActivity = new Emitter<string>();
+
+  /** A tick box was clicked; see TickEvent. */
+  readonly onTick = new Emitter<TickEvent>();
 
   /** Overridden by the extension: is any MegaGit UI visible? */
   isActive: () => boolean = () => true;

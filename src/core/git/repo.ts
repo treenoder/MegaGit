@@ -21,6 +21,9 @@ export interface LogQuery {
   order: 'date' | 'topo' | 'default';
 }
 
+/** From this many paths on, the list is passed to git through its input instead of the command line. */
+const BULK_FROM = 40;
+
 const exists = (p: string) => fs.stat(p).then(() => true, () => false);
 const readText = (p: string) => fs.readFile(p, 'utf8').then(s => s.trim(), () => '');
 
@@ -31,6 +34,9 @@ export class Repo {
   /** Paths (relative, with trailing slash) of nested repositories; they are hidden from this repo's status. */
   children: string[] = [];
   private chain: Promise<unknown> = Promise.resolve();
+  private netChain: Promise<unknown> = Promise.resolve();
+  /** When the last command of ours that changes the repository (or talks to the server) finished. */
+  workedAt = 0;
 
   constructor(
     public readonly git: Git,
@@ -62,11 +68,23 @@ export class Repo {
   /** Runs fn after all previously queued mutating commands of this repo have finished. */
   lock<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.chain.then(fn, fn);
-    this.chain = next.catch(() => undefined);
+    const done = () => void (this.workedAt = Date.now());
+    this.chain = next.then(done, done);
     return next;
   }
   mutate(args: string[], opts?: RunOptions): Promise<GitResult> {
     return this.lock(() => this.run(args, opts));
+  }
+  /**
+   * A command that talks to the server (fetch, push). Such commands queue behind each other, but not behind
+   * local work and not in front of it: a slow server must never hold up ticking files or committing.
+   */
+  net(args: string[], opts?: RunOptions): Promise<GitResult> {
+    const fn = () => this.run(args, opts);
+    const next = this.netChain.then(fn, fn);
+    const done = () => void (this.workedAt = Date.now());
+    this.netChain = next.then(done, done);
+    return next;
   }
   abs(rel: string): string {
     return path.join(this.root, rel);
@@ -342,19 +360,34 @@ export class Repo {
 
   // ------------------------------------------------------------------ index
 
+  /**
+   * Runs a command over a list of paths. A long list goes to one git process through its input (git 2.26+);
+   * an older git gets it in portions that fit a command line, one process per portion.
+   */
+  private async overPaths(args: string[], paths: string[]): Promise<void> {
+    if (paths.length > BULK_FROM && Repo.listFromInput) {
+      try {
+        await this.run([...args, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: paths.join('\0') + '\0' });
+        return;
+      } catch (e) {
+        if (!(e instanceof GitError) || !/unknown option|usage: git/i.test(e.stderr)) throw e;
+        Repo.listFromInput = false;
+      }
+    }
+    for (const chunk of chunkPaths(paths)) await this.run([...args, '--', ...chunk]);
+  }
+  /** Does the installed git read a list of paths from its input? Assumed until it says otherwise. */
+  private static listFromInput = true;
+
   async stage(paths: string[]): Promise<void> {
-    await this.lock(async () => {
-      for (const chunk of chunkPaths(paths)) await this.run(['add', '-A', '--', ...chunk]);
-    });
+    await this.lock(() => this.overPaths(['add', '-A'], paths));
   }
 
   async unstage(paths: string[]): Promise<void> {
     await this.lock(async () => {
-      const hasHead = !!(await this.resolve('HEAD'));
-      for (const chunk of chunkPaths(paths)) {
-        if (hasHead) await this.run(['reset', '-q', 'HEAD', '--', ...chunk]);
-        else await this.run(['rm', '--cached', '-q', '-r', '--', ...chunk]);
-      }
+      // The status knows whether there is a first commit; git is asked only when the status is not there.
+      const hasHead = this.status ? !!this.status.oid : !!(await this.resolve('HEAD'));
+      await this.overPaths(hasHead ? ['reset', '-q', 'HEAD'] : ['rm', '--cached', '-q', '-r'], paths);
     });
   }
 }

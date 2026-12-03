@@ -164,6 +164,44 @@ class Pool {
   }
 }
 
+/**
+ * What a change inside a git directory means for the views. Everything not listed is ignored: IDEs and tools keep
+ * their own files there (Cursor's search index, the fsmonitor daemon, LFS…), and those say nothing about the repository.
+ * 'status': only the changed files may differ. 'refs': branches, HEAD or an operation in progress may differ too.
+ */
+export function gitDirEvent(inner: string): 'status' | 'refs' | undefined {
+  if (inner.endsWith('.lock')) return undefined;
+  if (inner === 'index' || inner === 'info/exclude') return 'status';
+  if (/^(HEAD|ORIG_HEAD|FETCH_HEAD|MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|BISECT_LOG|MERGE_MSG|packed-refs|config|shallow)$/.test(inner)) return 'refs';
+  if (/^(refs|rebase-merge|rebase-apply|sequencer)(\/|$)/.test(inner) || inner === 'logs/refs/stash') return 'refs';
+  return undefined;
+}
+
+/** How many answers of "is this path ignored?" are remembered per repository. */
+const IGNORE_CACHE = 4000;
+/** A changed working file is looked at after this pause (an editor writes a file in several steps). */
+const WORK_DELAY = 400;
+/** However many events keep coming, a refresh that was asked for starts no later than this. */
+const MAX_WAIT = 1500;
+/** For this long after a command of ours, what the file watchers report is taken for its echo (see isEcho). */
+const ECHO_MS = 1000;
+
+/** What git said about paths that changed on disk: an ignored one (a log, build output) is no reason to read the repository again. */
+interface IgnoreCache {
+  /** Path (folders end with a slash) → is it ignored? */
+  known: Map<string, boolean>;
+  /** Ignored folders with no tracked file inside: nothing under them can ever show up among the changes. */
+  dead: Set<string>;
+  asking: Set<string>;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/** true: ignored, false: git shows it, undefined: git has not been asked about this path yet. */
+function isIgnored(c: IgnoreCache, rel: string): boolean | undefined {
+  for (let i = rel.indexOf('/'); i >= 0; i = rel.indexOf('/', i + 1)) if (c.dead.has(rel.slice(0, i + 1))) return true;
+  return c.known.get(rel);
+}
+
 /** Keeps the list of repositories and their cached status/refs fresh, coalescing refresh requests. */
 export class RepoManager {
   repos: Repo[] = [];
@@ -173,15 +211,20 @@ export class RepoManager {
   /** A repository started or finished being read: views show "updating" meanwhile. */
   readonly onBusy = new Emitter<Repo>();
   /** Counters for diagnostics. */
-  readonly stats = { scans: 0, reloads: 0, statuses: 0 };
+  readonly stats = { scans: 0, reloads: 0, statuses: 0, ignored: 0 };
   private readonly pool: Pool;
   private busy = new Map<string, number>();
   /** Repositories whose status was read in this session (the others show what the cache remembers). */
   private fresh = new Set<string>();
   private saveTimer?: ReturnType<typeof setTimeout>;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** When the debounced refresh was first asked for: a stream of events must not postpone it for ever. */
+  private since = new Map<string, number>();
+  /** When the latest refresh of each kind was asked for. */
+  private started = new Map<string, number>();
+  private ignores = new Map<string, IgnoreCache>();
   /** Refreshes in flight. The entry remembers WHICH object is being read: a re-scan creates new ones for the same folders. */
-  private running = new Map<string, { repo: Repo; p: Promise<void>; again: boolean }>();
+  private running = new Map<string, { repo: Repo; p: Promise<void>; again: boolean; loud: boolean }>();
   private dirty = new Set<string>();
   private folders: string[] = [];
 
@@ -228,6 +271,7 @@ export class RepoManager {
       return repo;
     });
     for (const root of [...this.fresh]) if (!this.repos.some(r => r.root === root)) this.fresh.delete(root);
+    this.forgetIgnores();
     // Disambiguate equal folder names.
     const names = new Map<string, number>();
     for (const r of this.repos) names.set(r.info.name, (names.get(r.info.name) ?? 0) + 1);
@@ -255,8 +299,10 @@ export class RepoManager {
     return best;
   }
 
-  async refreshAll(): Promise<void> {
-    await Promise.all(this.repos.map(r => this.refreshNow(r, true)));
+  /** `loud`: the user asked for it (the Refresh button), so the views show that git is reading. */
+  async refreshAll(loud = false): Promise<void> {
+    if (loud) this.forgetIgnores();
+    await Promise.all(this.repos.map(r => this.refreshNow(r, true, loud)));
   }
 
   /** Are the changed files of the repository being read right now? */
@@ -313,20 +359,32 @@ export class RepoManager {
     this.opts.cache?.save(all);
   }
 
-  /** Refreshes status (and refs when `refs` is set) right now; concurrent calls are coalesced. */
-  refreshNow(repo: Repo, refs: boolean): Promise<void> {
+  /**
+   * Refreshes status (and refs when `refs` is set) right now; concurrent calls are coalesced.
+   * A routine re-read is silent: "updating" is shown only while the changes are not known yet, or when the user asked (`loud`).
+   */
+  refreshNow(repo: Repo, refs: boolean, loud = false): Promise<void> {
     const key = repo.root + (refs ? '|r' : '|s');
+    // What the file watchers have asked for so far is covered by this reading.
+    for (const k of refs ? [key, repo.root + '|s'] : [key]) {
+      const t = this.timers.get(k);
+      if (t) clearTimeout(t);
+      this.timers.delete(k);
+      this.since.delete(k);
+    }
+    this.started.set(key, Date.now());
     const cur = this.inFlight(repo, refs ? '|r' : '|s');
     if (cur) {
       cur.again = true;
+      cur.loud ||= loud;
       return cur.p;
     }
     // A refresh of the object this one replaced may still be running: it fills the old object, so this one gets its own.
     const current = () => this.repos.includes(repo);
     // Changed files are what the user is waiting for, so every status goes before any list of branches.
     // "Busy" means the changed files are being read (or wait for their turn); branches arriving later do not count.
-    const status = () => {
-      this.setBusy(repo, 1);
+    const status = (shown: boolean) => {
+      if (shown) this.setBusy(repo, 1);
       return this.pool
         .run(0, () => repo.loadStatus(this.opts.untracked()))
         .catch(() => undefined)
@@ -337,7 +395,7 @@ export class RepoManager {
             this.fresh.add(repo.root);
             this.saveSoon();
           }
-          this.setBusy(repo, -1);
+          if (shown) this.setBusy(repo, -1);
         });
     };
     const loadRefs = () => this.pool.run(1, () => repo.loadRefs()).catch(() => undefined);
@@ -347,25 +405,28 @@ export class RepoManager {
     const tell = (e: Emitter<Repo>) => {
       if (current()) e.fire(repo);
     };
-    const run = { repo, again: false, p: Promise.resolve() };
+    const run = { repo, again: false, loud, p: Promise.resolve() };
     run.p = (async () => {
       try {
         do {
+          const first = !this.fresh.has(repo.root);
+          const shown = run.loud || first;
           run.again = false;
+          run.loud = false;
           if (!refs) {
-            await status();
+            await status(shown);
             tell(this.onStatus);
-          } else if (!this.fresh.has(repo.root)) {
+          } else if (first) {
             // First look at this repository: its changes are shown the moment they are known, the branches follow.
-            await status();
+            await status(true);
             tell(this.onStatus);
             await loadRefs();
             tell(this.onRefs);
-            if (inOperation()) await status();
+            if (inOperation()) await status(false);
             tell(this.onStatus);
           } else {
-            await Promise.all([status(), loadRefs()]);
-            if (inOperation()) await status();
+            await Promise.all([status(shown), loadRefs()]);
+            if (inOperation()) await status(false);
             tell(this.onRefs);
             tell(this.onStatus);
           }
@@ -386,18 +447,34 @@ export class RepoManager {
       this.dirty.add(repo.root + (refs ? '|r' : '|s'));
       return;
     }
+    if (this.isEcho(repo, refs)) return;
     const key = repo.root + (refs ? '|r' : '|s');
     const t = this.timers.get(key);
     if (t) clearTimeout(t);
+    const now = Date.now();
+    const first = this.since.get(key) ?? now;
+    this.since.set(key, first);
     this.timers.set(
       key,
       setTimeout(() => {
         this.timers.delete(key);
+        this.since.delete(key);
         // The repositories may have been re-scanned while the timer was waiting: refresh the object shown now.
         const live = this.repos.find(r => r.root === repo.root);
         if (live) void this.refreshNow(live, refs);
-      }, delay),
+      }, Math.max(0, Math.min(delay, first + MAX_WAIT - now))),
     );
+  }
+
+  /**
+   * File watchers report what our own git command has just done a moment after it finished. When the repository
+   * has been read since that command ended, the reading has seen the change and the report is only its echo.
+   */
+  private isEcho(repo: Repo, refs: boolean): boolean {
+    const own = repo.workedAt;
+    if (!own || Date.now() - own > ECHO_MS) return false;
+    const read = Math.max(this.started.get(repo.root + '|r') ?? 0, refs ? 0 : this.started.get(repo.root + '|s') ?? 0);
+    return read >= own;
   }
 
   /** Called when a MegaGit view becomes visible: performs refreshes that were skipped while hidden. */
@@ -413,27 +490,108 @@ export class RepoManager {
   /** Classifies a file-system event and schedules the right refresh. */
   fsEvent(abs: string): void {
     const p = norm(abs);
+    const within = (dir: string) => p === dir || p.startsWith(dir + '/');
     // Inside a git directory? (For submodules and worktrees it is not <root>/.git, so match by the real location, innermost first.)
     let owner: Repo | undefined;
     for (const r of this.repos) {
       const g = norm(r.gitDir);
-      if ((p === g || p.startsWith(g + '/')) && (!owner || g.length > norm(owner.gitDir).length)) owner = r;
+      if (within(g) && (!owner || g.length > norm(owner.gitDir).length)) owner = r;
     }
     if (owner) {
       const inner = p.slice(norm(owner.gitDir).length + 1);
-      if (inner.endsWith('.lock') || inner.startsWith('objects/') || inner.startsWith('modules/') || (inner.startsWith('logs/') && !inner.startsWith('logs/refs/stash'))) return;
-      const refs = inner !== 'index' && !inner.startsWith('COMMIT_EDITMSG');
-      this.schedule(owner, refs);
+      const kind = gitDirEvent(inner);
+      // New ignore rules, or a file became tracked: what was learnt about ignored paths may no longer hold.
+      if (kind === 'status') this.ignores.delete(owner.root);
+      if (kind) this.schedule(owner, kind === 'refs');
+    }
+    // Worktrees keep their branches, stashes and settings in the git directory of the main repository.
+    for (const r of this.repos) {
+      const common = norm(r.commonDir);
+      if (r === owner || common === norm(r.gitDir) || !within(common)) continue;
+      if (/^(refs\/|packed-refs$|config$|FETCH_HEAD$|logs\/refs\/stash$)/.test(p.slice(common.length + 1))) this.schedule(r, true);
+    }
+    if (owner || p.includes('/.git/') || p.endsWith('/.git')) return; // the rest of a git directory says nothing about the files
+    const repo = this.forPath(p);
+    if (repo) this.workEvent(repo, p.slice(repo.root.length + 1));
+  }
+
+  /** A file of the working folder changed on disk. */
+  private workEvent(repo: Repo, rel: string): void {
+    if (!this.opts.active()) return this.schedule(repo, false); // only remembered until a view is on screen
+    if (this.isEcho(repo, false)) return;
+    const name = rel.slice(rel.lastIndexOf('/') + 1);
+    if (!rel || name === '.gitignore') {
+      this.ignores.delete(repo.root);
+      return this.schedule(repo, false, WORK_DELAY);
+    }
+    let c = this.ignores.get(repo.root);
+    if (!c) this.ignores.set(repo.root, (c = { known: new Map(), dead: new Set(), asking: new Set() }));
+    const verdict = isIgnored(c, rel);
+    if (verdict) {
+      this.stats.ignored++;
       return;
     }
-    if (p.includes('/.git/') || p.endsWith('/.git')) return; // a git directory of a repository we do not track
-    const repo = this.forPath(p);
-    if (repo) this.schedule(repo, false, 600);
+    if (verdict === false) return this.schedule(repo, false, WORK_DELAY);
+    // Not seen before: git is asked once (for everything that changed in the same moment) and the answer is remembered.
+    c.asking.add(rel);
+    const cache = c;
+    c.timer ??= setTimeout(() => void this.askIgnored(repo, cache), 40);
+  }
+
+  private async askIgnored(repo: Repo, c: IgnoreCache): Promise<void> {
+    c.timer = undefined;
+    const paths = [...c.asking];
+    c.asking.clear();
+    if (this.ignores.get(repo.root) !== c || !this.repos.includes(repo)) {
+      // The rules or the repositories changed meanwhile: just read the repository.
+      const live = this.repos.find(r => r.root === repo.root);
+      if (live) this.schedule(live, false, WORK_DELAY);
+      return;
+    }
+    const folders = (p: string) => {
+      const out: string[] = [];
+      for (let i = p.indexOf('/'); i >= 0 && i < p.length - 1; i = p.indexOf('/', i + 1)) out.push(p.slice(0, i + 1));
+      return out;
+    };
+    const query = new Set<string>();
+    for (const p of paths) {
+      query.add(p);
+      for (const d of folders(p)) if (!c.known.has(d)) query.add(d);
+    }
+    try {
+      const res = await repo.read(['check-ignore', '-z', '--stdin'], { input: [...query].join('\0') + '\0', ok: [1], quiet: true });
+      const ignored = new Set(res.stdout.split('\0').filter(Boolean));
+      if (c.known.size + query.size > IGNORE_CACHE) c.known.clear();
+      for (const q of query) c.known.set(q, ignored.has(q));
+      // The outermost ignored folder of each path: when git tracks nothing inside, the whole folder is of no interest.
+      const tops = new Set<string>();
+      for (const p of paths) {
+        const top = folders(p).find(d => c.known.get(d));
+        if (top && !c.dead.has(top) && !c.known.has(top + '*')) tops.add(top);
+      }
+      for (const d of tops) {
+        const tracked = await repo.read(['ls-files', '-z', '--', d], { quiet: true });
+        if (tracked.stdout) c.known.set(d + '*', true); // a marker: this folder has been looked into
+        else c.dead.add(d);
+      }
+    } catch {
+      // Git could not say (a path behind a symbolic link or inside a submodule): such paths always count as changes.
+      for (const p of paths) c.known.set(p, false);
+    }
+    const seen = paths.filter(p => isIgnored(c, p) !== true).length;
+    this.stats.ignored += paths.length - seen;
+    if (seen) this.schedule(repo, false, WORK_DELAY);
+  }
+
+  private forgetIgnores(): void {
+    for (const c of this.ignores.values()) if (c.timer) clearTimeout(c.timer);
+    this.ignores.clear();
   }
 
   dispose(): void {
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
+    this.forgetIgnores();
     this.saveCache(); // the window is closing: keep what is known for the next one
   }
 }

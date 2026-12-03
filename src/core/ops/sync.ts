@@ -18,7 +18,7 @@ export async function fetch(app: App, repos: Repo[] = app.repos.repos, silent = 
       repos.map(async r => {
         if (!(await r.remotes()).length) return;
         try {
-          await r.mutate(['fetch', '--all', '--prune']);
+          await r.net(['fetch', '--all', '--prune']);
         } catch (e) {
           failed.push(r.name);
           firstError ??= e;
@@ -89,7 +89,7 @@ export async function update(app: App, repos: Repo[] = app.repos.repos): Promise
             out.note = t('no server configured');
             return;
           }
-          await repo.mutate(['fetch', '--all', '--prune']);
+          await repo.net(['fetch', '--all', '--prune']);
           const st = await repo.loadStatus();
           if (st.state !== 'none') {
             out.note = t('skipped: an operation is in progress');
@@ -178,7 +178,7 @@ export async function updateBranch(app: App, repo: Repo, name: string): Promise<
   const prev = ref.hash;
   const out = await app.run(t('Updating {0}…', name), repo, async (): Promise<BranchUpdate> => {
     try {
-      await repo.mutate(['fetch', server, target]);
+      await repo.net(['fetch', server, target]);
     } catch (e) {
       if (e instanceof GitError && /couldn't find remote ref/i.test(e.output)) return { kind: 'gone' };
       throw e;
@@ -371,7 +371,7 @@ async function runPush(app: App, plans: PushPlan[], tags: boolean, force: boolea
         if (plan.setUpstream) args.push('--set-upstream');
         args.push(plan.remote, `${plan.branch}:${plan.target}`);
         try {
-          await plan.repo.mutate(args);
+          await plan.repo.net(args);
           results.push({ plan });
         } catch (e) {
           results.push({ plan, error: e });

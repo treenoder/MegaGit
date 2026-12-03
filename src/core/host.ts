@@ -90,6 +90,28 @@ export interface TodoStep {
   message?: string;
 }
 
+/** One file of a PatchPreview. */
+export interface PatchFile {
+  path: string;
+  /** '@' starts a block of changes: its text is the line number where the block begins in the file. */
+  lines: { sign: '+' | '-' | ' ' | '@'; text: string }[];
+  /** Lines left out to keep the preview short. */
+  more: number;
+  binary?: boolean;
+  added?: boolean;
+  deleted?: boolean;
+  /** The old name of a renamed file. */
+  from?: string;
+}
+
+/** The text of the changes an operation is about: removed and added lines, file by file. */
+export interface PatchPreview {
+  title: string;
+  files: PatchFile[];
+  /** Files left out. */
+  more: number;
+}
+
 export interface DialogSpec {
   /** Operation id (see ops/catalog.ts): used for "don't show again" and the guide link. */
   op: string;
@@ -104,6 +126,8 @@ export interface DialogSpec {
   variants?: { field: string; cases: Record<string, Variant> };
   list?: CheckList;
   todo?: TodoList;
+  /** The lines the operation is about (what a rollback deletes), shown as a diff. */
+  patch?: PatchPreview;
   /** The git command(s) that will run, shown for learning. */
   command?: string;
   /** How to undo the operation. */

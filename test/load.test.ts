@@ -173,13 +173,127 @@ test('load: the Commit view is told what is being read and what is remembered', 
   const init = backend.init();
   assert.deepEqual(init.repos.map(r => [r.busy, r.stale]), [[false, false], [false, false]]);
 
+  // A routine re-read that finds what was there before: no "updating", no new list — only a note that git was asked.
   await app.repos.refreshNow(repo, false);
+  assert.deepEqual(events, [['touch', repo.id]]);
+
+  // Something did change: the new list is sent, still without "updating".
+  events.length = 0;
+  write(repo.root, 'new.txt', 'new\n');
+  await app.repos.refreshNow(repo, false);
+  assert.deepEqual(events.map(e => e[0]), ['status']);
+  assert.ok((events[0][1] as RepoState).status!.files.some(f => f.path === 'new.txt'));
+
+  // The user pressed Refresh: now the view shows that git is reading.
+  events.length = 0;
+  await app.repos.refreshNow(repo, false, true);
   const busy = events.filter(e => e[0] === 'busy').map(e => (e[1] as { id: number; busy: boolean }).busy);
   assert.deepEqual(busy, [true, false]);
+  assert.deepEqual(events.map(e => e[0]), ['busy', 'busy', 'touch']);
+
+  // A tick that git refused must not leave the view with the tick it has drawn in advance: the list is sent in full.
+  events.length = 0;
+  await backend.handle('toggle', { repo: repo.id, paths: ['new.txt'], on: true });
   const status = events.filter(e => e[0] === 'status').pop()![1] as RepoState;
   assert.equal(status.busy, false, 'the status that arrives is the final word: nothing is being read any more');
-  assert.deepEqual(events.map(e => e[0]), ['busy', 'busy', 'status']);
+  assert.equal(status.status!.files.find(f => f.path === 'new.txt')!.x, 'A');
+  events.length = 0;
+  await backend.handle('toggle', { repo: repo.id, paths: ['new.txt'], on: true });
+  assert.deepEqual(events.map(e => e[0]), ['status'], 'the same list again, but sent: the view may have drawn something else');
   backend.dispose();
+});
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+test('load: files that say nothing about the repository do not make git read it again', async () => {
+  const root = initRepo('noise');
+  write(root, '.gitignore', 'logs/\nbuild/\n*.tmp\n');
+  write(root, 'build/keep.txt', 'kept\n');
+  commitFile(root, 'a.txt', 'a\n', 'first');
+  sh(root, 'add', '-f', 'build/keep.txt', '.gitignore');
+  sh(root, 'commit', '-q', '-m', 'ignore rules and one file kept in an ignored folder');
+  const { git, log } = spyGit();
+  const mgr = new RepoManager(git, { untracked: () => 'all', active: () => true });
+  await mgr.discover([root], 1);
+  const repo = mgr.repos[0];
+  const statuses = () => mgr.stats.statuses;
+  const git0 = repo.gitDir;
+  let before = statuses();
+
+  // What IDEs and tools keep inside .git (Cursor's index, the fsmonitor daemon…), lock files, objects.
+  for (const inner of ['cursor/crepe/7b92fe/index.bin', 'cursor/crepe/7b92fe/metadata.json', 'fsmonitor--daemon/cookies/12', 'index.lock', 'objects/ab/cdef', 'logs/HEAD', 'COMMIT_EDITMSG', 'gitk.cache', 'lfs/tmp/1'])
+    mgr.fsEvent(path.join(git0, inner));
+  // Files git ignores: a log that grows, build output.
+  write(root, 'logs/today.log', 'line\n');
+  mgr.fsEvent(path.join(root, 'logs', 'today.log'));
+  mgr.fsEvent(path.join(root, 'cache.tmp'));
+  await sleep(900);
+  assert.equal(statuses(), before, 'nothing of this is a reason to read the repository');
+  assert.ok(mgr.stats.ignored >= 2);
+
+  // The next line of the same log, and a new file in the same folder, are answered from memory: git is not even asked.
+  const asked = log.length;
+  mgr.fsEvent(path.join(root, 'logs', 'today.log'));
+  mgr.fsEvent(path.join(root, 'logs', 'tomorrow.log'));
+  await sleep(200);
+  assert.equal(log.length, asked);
+
+  // A real change is seen as before.
+  write(root, 'a.txt', 'changed\n');
+  mgr.fsEvent(path.join(root, 'a.txt'));
+  await sleep(900);
+  assert.equal(statuses(), before + 1);
+  assert.deepEqual(repo.status!.files.map(f => f.path), ['a.txt']);
+
+  // So is a tracked file that lives in an ignored folder — while its untracked neighbours stay ignored.
+  before = statuses();
+  write(root, 'build/keep.txt', 'kept, edited\n');
+  mgr.fsEvent(path.join(root, 'build', 'keep.txt'));
+  await sleep(900);
+  assert.equal(statuses(), before + 1);
+  assert.deepEqual(repo.status!.files.map(f => f.path).sort(), ['a.txt', 'build/keep.txt']);
+  before = statuses();
+  mgr.fsEvent(path.join(root, 'build', 'out.bin'));
+  await sleep(900);
+  assert.equal(statuses(), before);
+
+  // Branches moved, the index changed: read.
+  mgr.fsEvent(path.join(git0, 'refs', 'heads', 'main'));
+  mgr.fsEvent(path.join(git0, 'index'));
+  await sleep(700);
+  assert.ok(statuses() > before);
+
+  // A stream of changes does not postpone the reading for ever.
+  before = statuses();
+  const until = Date.now() + 2600;
+  while (Date.now() < until) {
+    mgr.fsEvent(path.join(root, 'a.txt'));
+    await sleep(100);
+  }
+  assert.ok(statuses() > before, 'read while the events were still coming');
+  mgr.dispose();
+});
+
+test('load: a slow server does not hold up local work', async () => {
+  const root = project(0);
+  const { app, repo } = await makeApp(root);
+  write(root, 'local.txt', 'x\n');
+  const run = repo.run.bind(repo);
+  let fetched = false;
+  repo.run = async (args, opts) => {
+    if (args[0] !== 'fetch') return run(args, opts);
+    await sleep(700);
+    fetched = true;
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetching = repo.net(['fetch', '--all']);
+  const second = repo.net(['fetch', '--all']);
+  await repo.stage(['local.txt']);
+  assert.equal(fetched, false, 'ticking a file did not wait for the fetch');
+  await app.repos.refreshNow(repo, false);
+  assert.equal(repo.status!.files.find(f => f.path === 'local.txt')!.x, 'A');
+  await Promise.all([fetching, second]);
+  assert.equal(fetched, true);
 });
 
 test('load: the tutorial sandbox is neither remembered nor shown from memory', async () => {
@@ -193,4 +307,41 @@ test('load: the tutorial sandbox is neither remembered nor shown from memory', a
   await app.repos.refreshAll();
   app.repos.saveCache();
   assert.equal(JSON.stringify(host.state.get(key!)), before, 'nothing is written while the practice project is shown');
+});
+
+test('load: ticking many files is one git command, and its echo from the file watcher is not read again', async () => {
+  const root = initRepo('bulk');
+  commitFile(root, 'a.txt', 'a\n', 'first');
+  const names = Array.from({ length: 300 }, (_, i) => `src/module ${i}/file-${i}.txt`);
+  for (const n of names) write(root, n, 'x\n');
+  const { git, log } = spyGit();
+  const mgr = new RepoManager(git, { untracked: () => 'all', active: () => true });
+  await mgr.discover([root], 1);
+  const repo = mgr.repos[0];
+  assert.equal(repo.status!.files.length, 300);
+
+  log.length = 0;
+  await repo.stage(names);
+  assert.deepEqual(log, ['add'], 'one process for 300 paths');
+  await mgr.refreshNow(repo, false);
+  assert.ok(repo.status!.files.every(f => f.x === 'A'));
+
+  // The watcher now reports what `git add` did to the index and (as editors do) a file or two.
+  const before = mgr.stats.statuses;
+  mgr.fsEvent(path.join(repo.gitDir, 'index'));
+  mgr.fsEvent(path.join(root, 'a.txt'));
+  await sleep(900);
+  assert.equal(mgr.stats.statuses, before, 'the reading that followed the command has seen it all');
+
+  log.length = 0;
+  await repo.unstage(names);
+  assert.deepEqual(log, ['reset']);
+  assert.ok((await repo.loadStatus()).files.every(f => f.kind === 'untracked'));
+
+  // Later the same reports are real news again.
+  await sleep(1100);
+  mgr.fsEvent(path.join(repo.gitDir, 'index'));
+  await sleep(700);
+  assert.ok(mgr.stats.statuses > before);
+  mgr.dispose();
 });

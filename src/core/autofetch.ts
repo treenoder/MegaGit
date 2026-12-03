@@ -49,7 +49,7 @@ export class AutoFetch {
         if (repo.status && repo.status.state !== 'none') continue;
         if (!(await repo.remotes().catch(() => [])).length) continue;
         try {
-          await repo.mutate(['fetch', '--all', '--prune', '--quiet'], { env: QUIET_ENV, quiet: true });
+          await repo.net(['fetch', '--all', '--prune', '--quiet'], { env: QUIET_ENV, quiet: true });
           done++;
           await this.app.repos.refreshNow(repo, true);
         } catch (e) {

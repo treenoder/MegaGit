@@ -408,7 +408,7 @@ export async function createTag(app: App, repo: Repo, at?: string): Promise<void
     if (res.values.push) {
       const remotes = await repo.remotes();
       const remote = remotes.find(r => r.name === 'origin')?.name ?? remotes[0]?.name;
-      if (remote) await repo.mutate(['push', remote, 'refs/tags/' + name]);
+      if (remote) await repo.net(['push', remote, 'refs/tags/' + name]);
     }
     return true;
   });
@@ -429,7 +429,7 @@ export async function pushTag(app: App, repo: Repo, name: string): Promise<void>
     return;
   }
   const ok = await app.run(t('Pushing tag…'), repo, async () => {
-    await repo.mutate(['push', remote, 'refs/tags/' + name]);
+    await repo.net(['push', remote, 'refs/tags/' + name]);
     return true;
   });
   if (ok) app.host.notify('info', t('Tag {0} pushed to {1}.', name, remote));

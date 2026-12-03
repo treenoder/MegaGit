@@ -16,6 +16,7 @@ import { startAskpass } from './askpass';
 import { registerBlame } from './blame';
 import { SCHEME as CONTENT_SCHEME, registerContent } from './content';
 import { VsHost } from './host';
+import { registerHunkMarks } from './hunk-marks';
 import { Views } from './webviews';
 
 const config = () => vscode.workspace.getConfiguration('megagit');
@@ -55,6 +56,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   app.isActive = () => views.anyVisible();
   registerContent(ctx, app);
   registerBlame(ctx, app);
+  const hunkMarks = registerHunkMarks(ctx, app);
   // Background fetch: checked once a minute, runs only while this window is in use.
   const autoFetch = new AutoFetch(app, { minutes: () => config().get<number>('autoFetch') ?? 0, focused: () => vscode.window.state.focused });
   const autoFetchTimer = setInterval(() => void autoFetch.tick().catch(() => undefined), 60_000);
@@ -294,6 +296,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     statusChanges: changesItem.text,
     lang: config().get<string>('language'),
     sample: t('Commit and Push…'),
+    hunkMarks: hunkMarks(),
   }));
   cmd('megagit.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:megagit.megagit'));
   cmd('megagit.revealCommit', (repo: number, hash: string) => views.showLog({ repos: [repo] }, { repo, hash }));

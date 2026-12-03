@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Partial commit: the changes ticked in the Commit view are now marked in the diff editor too — a tick box in the margin and a blue bar along the lines, on both sides of the diff (removed lines on the left, added lines on the right). Unticked changes stay unmarked, so it is visible at a glance what goes into the next commit.
+
 ## 0.2.0
 
 - **Partial commit.** The arrow next to a changed file opens its changes block by block, each with its own tick box: commit one fix and leave the rest of the file for the next commit.

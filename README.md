@@ -15,7 +15,7 @@ A fast, complete Git client for **VS Code, Cursor** and other VS Code–based ed
 | **Guidance everywhere** | Every operation has a **before / after picture**, a list of what will really happen in *your* repository (“2 commits will leave branch main…”), the Git command that will run, and how to undo it. Hover any button for the same explanation. |
 | **“I want to…” Guide** | Recipes by intention (“undo my last commit”, “get teammates’ changes”, “Git says *rejected* — what now?”) with buttons that perform the steps. |
 | **Interactive tutorial** | 20 short hands‑on lessons, from the first commit to conflicts, “push rejected”, squash and multi‑repository work. You do every task yourself in the real Commit view, Log and Branches; steps tick themselves off when they are really done. Each lesson builds a throwaway practice project (a sandbox) outside your workspace: your own repositories are hidden and untouched, any lesson can be restarted or picked by topic, and the sandbox is deleted without a trace when you exit. |
-| **Partial commit** | The arrow next to a changed file shows its changes block by block, each with its own tick box: commit one fix now, the rest later. |
+| **Partial commit** | The arrow next to a changed file shows its changes block by block, each with its own tick box: commit one fix now, the rest later. Ticked changes are marked in the diff editor with a tick box and a blue bar. |
 | **GitHub, Azure DevOps, GitLab, Bitbucket** | *Open on Server* and *Copy Link* for commits, branches, files and selected lines; *Create Pull Request* right after a push; `#123` in messages is a link. The server is worked out **per repository**, so a root in Azure DevOps with nested repositories on GitHub is one project. A protected main branch is explained, and your commits move to a new branch with a pull request in two clicks. |
 | **History tools** | Interactive rebase in one screen (reorder, squash, reword, drop), history of the selected lines, search for the commit that added or removed a piece of code, one file from another commit or branch, conflict prediction before merge / rebase / update. |
 | **Always up to date** | Quiet background fetch keeps the "new commits on the server" counters true; the author of the current line is shown at its end. |
@@ -34,7 +34,7 @@ A fast, complete Git client for **VS Code, Cursor** and other VS Code–based ed
 Build the package (see below) or take `megagit-<version>.vsix`, then:
 
 - **Cursor / VS Code:** `Ctrl+Shift+P` → *Extensions: Install from VSIX…* → choose the file,
-- or from a terminal: `cursor --install-extension megagit-0.2.0.vsix` (`code --install-extension …` for VS Code).
+- or from a terminal: `cursor --install-extension megagit-0.2.1.vsix` (`code --install-extension …` for VS Code).
 
 Requires Git 2.30 or newer on the machine.
 
@@ -97,7 +97,7 @@ npm run package      # megagit-<version>.vsix
 - **Подсказки везде**: у каждой операции есть картинка **«сейчас / после»**, список того, что реально произойдёт именно в вашем репозитории, команда Git, которая будет выполнена, и способ отмены. То же самое — при наведении на любую кнопку.
 - **Гайд «Я хочу…»**: рецепты по намерению («отменить последний коммит», «получить изменения коллег», «Git пишет rejected — что делать?») с кнопками, которые выполняют шаги.
 - **Интерактивный туториал**: 20 коротких практических уроков — от первого коммита до конфликтов, «push rejected», squash и работы с несколькими репозиториями. Каждое задание вы выполняете сами в настоящих окнах MegaGit, а шаги отмечаются автоматически, когда действительно сделаны. Для урока создаётся одноразовый учебный проект (песочница) вне вашей рабочей папки: ваши репозитории скрыты и не затрагиваются, любой урок можно начать заново или выбрать по теме, а при выходе песочница удаляется без следа. Команда: «MegaGit: Открыть интерактивный туториал».
-- **Частичный коммит**: стрелка рядом с изменённым файлом раскрывает его изменения по блокам, у каждого своя галочка — можно закоммитить одну правку, а остальное оставить на потом.
+- **Частичный коммит**: стрелка рядом с изменённым файлом раскрывает его изменения по блокам, у каждого своя галочка — можно закоммитить одну правку, а остальное оставить на потом. Отмеченные правки помечаются и в самом диффе: галочка на полях и синяя полоса вдоль строк.
 - **GitHub, Azure DevOps, GitLab, Bitbucket**: «Открыть на сервере» и «Копировать ссылку» для коммита, ветки, файла и выделенных строк; «Создать pull request» сразу после отправки ветки; `#123` в сообщениях — ссылка. Сервер определяется **для каждого репозитория отдельно**: корень в Azure DevOps и вложенные репозитории на GitHub работают как один проект. Если главная ветка защищена политикой, MegaGit объяснит отказ и в два клика перенесёт коммиты в новую ветку с pull request.
 - **Работа с историей**: интерактивный rebase в одном окне (порядок, объединение, сообщения, удаление), история выделенных строк, поиск коммита, в котором появился или исчез кусок кода, один файл из другого коммита или ветки, предсказание конфликтов перед merge / rebase / обновлением.
 - **Всегда актуально**: тихий фоновый fetch обновляет счётчики новых коммитов на сервере; в конце текущей строки показан её автор и коммит.
@@ -112,7 +112,7 @@ npm run package      # megagit-<version>.vsix
 ## Установка
 
 `Ctrl+Shift+P` → *Extensions: Install from VSIX…* → выбрать `megagit-<версия>.vsix`,
-или в терминале: `cursor --install-extension megagit-0.2.0.vsix`.
+или в терминале: `cursor --install-extension megagit-0.2.1.vsix`.
 
 Нужен установленный Git 2.30 или новее.
 

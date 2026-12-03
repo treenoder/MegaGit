@@ -12,6 +12,8 @@ export interface Hunk {
   range: string;
   /** Line of the working file where the block starts. */
   line: number;
+  /** Line of the last commit (HEAD) where the removed lines start. */
+  origLine: number;
   removed: string[];
   added: string[];
   /** Real numbers of removed / added lines (the arrays above may be cut). */
@@ -80,24 +82,44 @@ export async function fileHunks(repo: Repo, path: string): Promise<Hunk[]> {
   const [staged, unstaged] = await Promise.all([rawDiff(repo, path, true), rawDiff(repo, path, false)]);
   const s = parseHunks(staged).hunks;
   const u = parseHunks(unstaged).hunks;
-  const view = (h: RawHunk, isStaged: boolean, line: number): Hunk => ({
+  const view = (h: RawHunk, isStaged: boolean, line: number, origLine: number): Hunk => ({
     staged: isStaged,
     range: h.range,
     line: Math.max(1, line),
+    origLine: Math.max(1, origLine),
     removed: h.removed.slice(0, MAX_LINES),
     added: h.added.slice(0, MAX_LINES),
     removedCount: h.removed.length,
     addedCount: h.added.length,
   });
   const out: Hunk[] = [];
-  for (const h of u) out.push(view(h, false, h.newCount ? h.newStart : h.newStart + 1));
+  for (const h of u) {
+    // An unticked block is positioned in the index; ticked blocks above it shift it against the last commit.
+    let shift = 0;
+    for (const x of s) if ((x.newCount ? x.newStart + x.newCount - 1 : x.newStart) < h.oldStart) shift += x.newCount - x.oldCount;
+    out.push(view(h, false, h.newCount ? h.newStart : h.newStart + 1, (h.oldCount ? h.oldStart : h.oldStart + 1) - shift));
+  }
   for (const h of s) {
     // A ticked block is positioned in the index; later unticked edits above it shift it in the working file.
     let shift = 0;
     for (const x of u) if (x.oldStart < h.newStart) shift += x.newCount - x.oldCount;
-    out.push(view(h, true, (h.newCount ? h.newStart : h.newStart + 1) + shift));
+    out.push(view(h, true, (h.newCount ? h.newStart : h.newStart + 1) + shift, h.oldCount ? h.oldStart : h.oldStart + 1));
   }
   return out.sort((a, b) => a.line - b.line || Number(b.staged) - Number(a.staged));
+}
+
+/**
+ * Lines to mark as "ticked" in an editor that shows one side of the diff, as 0-based [first, last] ranges.
+ * 'working' is the file being edited (its added lines), 'head' the last commit (its removed lines).
+ */
+export function tickedLines(hunks: Hunk[], side: 'working' | 'head', lineCount: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (const h of hunks) {
+    const count = side === 'working' ? h.addedCount : h.removedCount;
+    const first = (side === 'working' ? h.line : h.origLine) - 1;
+    if (h.staged && count && first < lineCount) out.push([first, Math.min(first + count, lineCount) - 1]);
+  }
+  return out;
 }
 
 /**

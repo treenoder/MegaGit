@@ -1432,5 +1432,6 @@
  "{0}: paste a Personal Access Token, not your account password. Create it in the account settings on {1}.": "{0}: вставьте Personal Access Token, а не пароль учётной записи. Создайте его в настройках учётной записи на {1}.",
  "The author and commit of the current line are shown at its end again.": "Автор и коммит текущей строки снова показываются в её конце.",
  "The note at the end of the current line is hidden. The same command brings it back.": "Подпись в конце текущей строки скрыта. Та же команда вернёт её.",
- "Open a file and select the lines whose history you want to see.": "Откройте файл и выделите строки, историю которых хотите увидеть."
+ "Open a file and select the lines whose history you want to see.": "Откройте файл и выделите строки, историю которых хотите увидеть.",
+ "**Ticked**: this change goes into the next commit. To leave it for later, untick it in the Commit view.": "**Отмечено**: эта правка войдёт в следующий коммит. Чтобы оставить её на потом, снимите галочку в окне коммита."
 }

@@ -8,7 +8,7 @@ import { AutoFetch } from '../src/core/autofetch';
 import { refMenu } from '../src/core/branches';
 import { blameFile, lineNote } from '../src/core/git/blame';
 import { GitError } from '../src/core/git/exec';
-import { fileHunks, parseHunks, toHeadLines, toggleHunk } from '../src/core/git/hunks';
+import { fileHunks, parseHunks, tickedLines, toHeadLines, toggleHunk } from '../src/core/git/hunks';
 import { LogFilter } from '../src/core/git/types';
 import { LogSession } from '../src/core/views/log';
 import { predictConflicts } from '../src/core/git/predict';
@@ -93,6 +93,39 @@ test('partial commit: added and deleted lines, CRLF files and a missing final ne
   assert.equal(sh(dir, 'show', ':a.txt'), 'zero\r\none\r\nthree\r\nfour');
   assert.equal(await toggleHunk(repo, 'a.txt', (await fileHunks(repo, 'a.txt')).find(h => !h.staged)!), true);
   assert.equal(sh(dir, 'diff', '--stat'), '', 'everything is ticked now');
+});
+
+test('partial commit: ticked blocks are located on both sides of the diff', async () => {
+  const dir = initRepo();
+  commitFile(dir, 'a.txt', lines(20), 'base');
+  write(dir, 'a.txt', lines(20, { 2: 'CHANGED TWO', 10: 'CHANGED TEN\nand one more', 19: 'CHANGED NINETEEN' }));
+  const { repo } = await makeApp(dir);
+  let hunks = await fileHunks(repo, 'a.txt');
+  assert.deepEqual(tickedLines(hunks, 'working', 21), [], 'nothing is ticked yet');
+
+  await toggleHunk(repo, 'a.txt', hunks[1]);
+  hunks = await fileHunks(repo, 'a.txt');
+  // Lines of the last commit: the unticked block after the ticked one is counted without its extra line.
+  assert.deepEqual(hunks.map(h => [h.staged, h.line, h.origLine]), [[false, 2, 2], [true, 10, 10], [false, 20, 19]]);
+  assert.deepEqual(tickedLines(hunks, 'working', 21), [[9, 10]], 'two added lines in the file being edited (0-based)');
+  assert.deepEqual(tickedLines(hunks, 'head', 20), [[9, 9]], 'one removed line in the last commit');
+  assert.deepEqual(tickedLines(hunks, 'working', 10), [[9, 9]], 'never past the end of the document');
+
+  await toggleHunk(repo, 'a.txt', hunks[2]);
+  hunks = await fileHunks(repo, 'a.txt');
+  assert.deepEqual(tickedLines(hunks, 'working', 21), [[9, 10], [19, 19]]);
+  assert.deepEqual(tickedLines(hunks, 'head', 20), [[9, 9], [18, 18]]);
+
+  // A ticked deletion has lines only on the side of the last commit.
+  write(dir, 'b.txt', 'one\ntwo\nthree\n');
+  sh(dir, 'add', 'b.txt');
+  sh(dir, 'commit', '-q', '-m', 'b');
+  write(dir, 'b.txt', 'zero\none\nthree\n');
+  hunks = await fileHunks(repo, 'b.txt');
+  await toggleHunk(repo, 'b.txt', hunks.find(h => h.removed[0] === 'two')!);
+  hunks = await fileHunks(repo, 'b.txt');
+  assert.deepEqual(tickedLines(hunks, 'working', 3), []);
+  assert.deepEqual(tickedLines(hunks, 'head', 3), [[1, 1]]);
 });
 
 // ------------------------------------------------------------------ servers: links, pull requests, Azure DevOps

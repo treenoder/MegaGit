@@ -1461,7 +1461,7 @@
  "Untick": "Снять галочку",
  "**Not ticked**: this change stays out of the next commit.": "**Не отмечено**: эта правка не войдёт в следующий коммит.",
  "Tick": "Отметить",
- "Also: click the line number next to the box, or press {0} with the cursor on the change.": "Ещё способы: щёлкните по номеру строки рядом с галочкой или нажмите {0}, когда курсор стоит на правке.",
+ "Also: click the box at the start of this line, or press {0} with the cursor on the change.": "Ещё способы: щёлкните по галочке в начале этой строки или нажмите {0}, когда курсор стоит на правке.",
  "What will be rolled back": "Что будет откачено",
  "lines you added: they will be deleted": "строки, которые вы добавили: они будут удалены",
  "lines you removed or changed: they will come back": "строки, которые вы удалили или изменили: они вернутся",

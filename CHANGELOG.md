@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- **The tick box in the diff can be clicked.** It moved from the margin, where editors do not tell extensions about clicks, to the start of the first line of the block: one click ticks the block, one more unticks it, and the cursor stays where it was. A click on the line number, the link in the hover and `Alt+X` work as before.
+
 ## 0.3.3
 
 - **Much less work in the background, and no more flickering spinners.**

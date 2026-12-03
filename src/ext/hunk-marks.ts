@@ -1,8 +1,9 @@
-// Partial commit in the diff editor. Every block of changes gets a tick box in the margin:
+// Partial commit in the diff editor. Every block of changes gets a tick box at the start of its first line:
 // a ticked block (it goes into the next commit) also gets a blue bar along its lines.
-// The editor margin itself cannot be clicked by an extension. A block is ticked with a click on the line number
-// next to its box, from the hint over its first line, from the menu of the line number, from the editor menu or
-// with a key — all of them end in megagit.toggleHunkAt.
+// The box is drawn in the text, not in the margin: an extension is not told about clicks in the margin, while a
+// click on the box puts the cursor at the start of that line, and that is what ticks the block. A block is also
+// ticked with a click on the line number, from the hint over its first line, from the menu of the line number,
+// from the editor menu or with a key — all of them end in megagit.toggleHunkAt.
 import * as vscode from 'vscode';
 import { App, TickEvent } from '../core/app';
 import { HunkBlock, fileHunks, hunkBlocks, toggleHunk } from '../core/git/hunks';
@@ -25,12 +26,16 @@ interface Marks extends Target {
   canToggle: boolean;
   /** What is drawn, to leave the editor alone when nothing changed. */
   drawn?: string;
+  /** Line → the block whose tick box is drawn on it. */
+  boxAt?: Map<number, HunkBlock>;
 }
 
 export const TOGGLE_COMMAND = 'megagit.toggleHunkAt';
 const KEY = process.platform === 'darwin' ? '⌃⌥X' : 'Alt+X';
 /** Selection changes closer together than this belong to one gesture (a double click, a drag). */
 const GESTURE_MS = 600;
+/** A click on a tick box is taken after this long, when it has not turned into a drag or a double click. */
+const SETTLE_MS = 120;
 
 /** The same rule as in the Commit view: only a modified file opens into blocks. */
 const canSplit = (f: FileChange) => f.kind === 'tracked' && !f.orig && (f.x === 'M' || f.y === 'M');
@@ -46,10 +51,19 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
     overviewRulerColor: BLUE,
     overviewRulerLane: vscode.OverviewRulerLane.Left,
   });
-  const box = (file: string) => vscode.window.createTextEditorDecorationType({ gutterIconPath: vscode.Uri.joinPath(ctx.extensionUri, 'media', file), gutterIconSize: 'contain' });
+  const box = (file: string) =>
+    vscode.window.createTextEditorDecorationType({
+      // The text after "none" goes into the style of the box as it is: the pointer says the box can be clicked.
+      before: { contentIconPath: vscode.Uri.joinPath(ctx.extensionUri, 'media', file), margin: '0 0.5em 0 0', textDecoration: 'none; cursor: pointer; vertical-align: -1px' },
+      rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
+    });
   const boxOn = box('hunk-on.svg');
   const boxOff = box('hunk-off.svg');
   const marked = new Map<vscode.TextEditor, Marks>();
+  /** Where the cursor was before the last click: a click on a box does not move it. */
+  const lastSel = new WeakMap<vscode.TextEditor, readonly vscode.Selection[]>();
+  /** Editors where the user has moved the cursor. */
+  const touched = new WeakSet<vscode.TextEditor>();
   /** Repositories where a tick is on its way to git: their marks already show the result and wait for git to confirm it. */
   const ticking = new Map<string, number>();
   /** Grows with every tick: what was read from git before it is out of date. */
@@ -101,29 +115,52 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
         ? t('**Ticked**: this change goes into the next commit.') + ' ' + link('$(close) ' + t('Untick'))
         : t('**Not ticked**: this change stays out of the next commit.') + ' ' + link('$(check) ' + t('Tick')),
     );
-    md.appendMarkdown('\n\n' + t('Also: click the line number next to the box, or press {0} with the cursor on the change.', KEY));
+    md.appendMarkdown('\n\n' + t('Also: click the box at the start of this line, or press {0} with the cursor on the change.', KEY));
     return md;
   }
 
   function show(editor: vscode.TextEditor, m: Marks): void {
     const doc = editor.document;
-    const drawn = JSON.stringify([m.canToggle, m.blocks]);
+    // A line holds one box: where a ticked block was edited again, the newer (unticked) edit is the one to decide about.
+    const boxAt = new Map<number, HunkBlock>();
+    for (const b of [...m.blocks.filter(b => !b.staged), ...m.blocks.filter(b => b.staged)]) {
+      const line = boxLine(doc, b);
+      if (line >= 0 && !boxAt.has(line)) boxAt.set(line, b);
+    }
+    const drawn = JSON.stringify([m.canToggle, m.blocks, [...boxAt.keys()]]);
     const same = marked.get(editor)?.drawn === drawn;
-    marked.set(editor, { ...m, drawn });
+    marked.set(editor, { ...m, drawn, boxAt });
+    const sels = editor.selections;
+    if (!lastSel.has(editor)) lastSel.set(editor, sels);
+    // A cursor nobody has moved yet may stand where a box is, and a click there would change nothing.
+    const parked = touched.has(editor) ? sels : park(editor, sels);
+    if (parked !== sels) editor.selections = [...parked];
     // Drawing the same marks again would make an open hint flicker.
     if (same) return;
     editor.setDecorations(bar, m.blocks.filter(b => b.staged && b.own).map(b => new vscode.Range(b.first, 0, b.last, 0)));
-    // A line holds one box: where a ticked block was edited again, the newer (unticked) edit is the one to decide about.
-    const taken = new Set(m.blocks.filter(b => !b.staged).map(b => b.first));
-    const seen = new Set<number>();
-    // The hint appears over the first line of a block only: it must not get in the way of reading the code.
-    const boxes = (on: boolean) =>
-      m.blocks
-        .filter(b => b.staged === on && !(on && taken.has(b.first)) && b.first < doc.lineCount && !seen.has(b.first) && !!seen.add(b.first))
-        .map(b => ({ range: doc.lineAt(b.first).range, hoverMessage: hint(m, b) }));
-    const off = boxes(false);
+    // The hint appears over the line of the box only: it must not get in the way of reading the code.
+    const boxes = (on: boolean) => [...boxAt].filter(([, b]) => b.staged === on).map(([line, b]) => ({ range: doc.lineAt(line).range, hoverMessage: hint(m, b) }));
     editor.setDecorations(boxOn, boxes(true));
-    editor.setDecorations(boxOff, off);
+    editor.setDecorations(boxOff, boxes(false));
+  }
+
+  /**
+   * The line that carries the box of a block: its first line with text. On an empty line a click anywhere puts the
+   * cursor where the box is, so a click on the box could not be told from a click on the line.
+   */
+  function boxLine(doc: vscode.TextDocument, b: HunkBlock): number {
+    if (b.first >= doc.lineCount) return -1;
+    const last = Math.min(b.last, doc.lineCount - 1);
+    for (let line = b.first; line <= last; line++) if (doc.lineAt(line).text.length) return line;
+    return b.first;
+  }
+
+  /** A click on a box is seen only when it moves the cursor: the cursor is never left at the start of a line with a box. */
+  function park(editor: vscode.TextEditor, sels: readonly vscode.Selection[]): readonly vscode.Selection[] {
+    const s = sels[0];
+    if (sels.length !== 1 || !s.isEmpty || s.start.character !== 0 || !marked.get(editor)?.boxAt?.has(s.start.line)) return sels;
+    const length = editor.document.lineAt(s.start.line).text.length;
+    return length ? [new vscode.Selection(s.start.line, length, s.start.line, length)] : sels;
   }
 
   function context(): void {
@@ -251,30 +288,48 @@ export function registerHunkMarks(ctx: vscode.ExtensionContext, app: App): () =>
     await app.repos.refreshNow(repo, false);
   }
 
-  // A click on a line number selects that whole line; on the line that carries a tick box it also ticks the block.
+  // A click on a tick box puts the cursor at the start of its line; a click on the line number selects the whole
+  // line. Both tick the block, and the cursor goes back to where it was: the click was meant for the box.
   const lastMove = new WeakMap<vscode.TextEditor, number>();
+  const settle = new WeakMap<vscode.TextEditor, ReturnType<typeof setTimeout>>();
   function onSelection(e: vscode.TextEditorSelectionChangeEvent): void {
     const editor = e.textEditor;
+    const mouse = e.kind === vscode.TextEditorSelectionChangeKind.Mouse;
     const now = Date.now();
     const before = lastMove.get(editor) ?? 0;
-    lastMove.set(editor, now);
-    if (e.kind !== vscode.TextEditorSelectionChangeKind.Mouse || e.selections.length !== 1 || now - before < GESTURE_MS) return;
+    if (mouse) lastMove.set(editor, now);
+    if (mouse || e.kind === vscode.TextEditorSelectionChangeKind.Keyboard) touched.add(editor);
+    clearTimeout(settle.get(editor));
+    const back = lastSel.get(editor);
     const m = marked.get(editor);
-    if (!m?.canToggle) return;
     const s = e.selections[0];
     const doc = editor.document;
     const line = s.start.line;
+    const block = mouse && e.selections.length === 1 && m?.canToggle ? m.boxAt?.get(line) : undefined;
     const whole =
       !s.isEmpty &&
       s.start.character === 0 &&
       ((s.end.line === line + 1 && s.end.character === 0) || (s.end.line === line && line === doc.lineCount - 1 && s.end.character === doc.lineAt(line).text.length));
-    if (!whole) return;
-    const here = m.blocks.filter(b => b.first === line);
-    const block = here.find(b => !b.staged) ?? here[0];
-    if (!block) return;
-    // The line stays under the cursor but is not left selected: the click was meant for the box.
-    editor.selection = new vscode.Selection(line, 0, line, 0);
-    void toggleAt({ repo: m.repo.id, path: m.path, staged: block.staged, range: block.range });
+    const onBox = s.isEmpty && s.start.character === 0 && line < doc.lineCount && doc.lineAt(line).text.length > 0;
+    if (!m || !block || !((whole && now - before >= GESTURE_MS) || onBox)) {
+      lastSel.set(editor, e.selections);
+      return;
+    }
+    const tick = (): void => {
+      editor.selections = [...park(editor, back ?? [new vscode.Selection(line, 0, line, 0)])];
+      void toggleAt({ repo: m.repo.id, path: m.path, staged: block.staged, range: block.range });
+    };
+    if (whole) return tick();
+    // Pressing the button at the start of a line may begin a drag or a double click: those change the selection at once.
+    settle.set(
+      editor,
+      setTimeout(() => {
+        const cur = editor.selection;
+        const still = editor.selections.length === 1 && cur.isEmpty && cur.start.line === line && cur.start.character === 0;
+        if (still && marked.get(editor)?.boxAt?.get(line) === block && vscode.window.visibleTextEditors.includes(editor)) tick();
+        else lastSel.set(editor, editor.selections);
+      }, SETTLE_MS),
+    );
   }
 
   ctx.subscriptions.push(

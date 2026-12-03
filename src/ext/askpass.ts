@@ -6,6 +6,9 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { t } from '../core/i18n';
+import { SERVER_NAMES, signInServer } from '../core/weblinks';
+
+const kinds = (): Record<string, string> => vscode.workspace.getConfiguration('megagit').get<Record<string, string>>('servers') ?? {};
 
 export function startAskpass(ctx: vscode.ExtensionContext): Record<string, string> {
   const id = `megagit-askpass-${process.pid}-${Date.now().toString(36)}`;
@@ -29,9 +32,19 @@ export function startAskpass(ctx: vscode.ExtensionContext): Record<string, strin
         const choice = await vscode.window.showWarningMessage(prompt, { modal: true }, yes);
         value = choice === yes ? 'yes' : 'no';
       } else {
+        // Say what exactly this server expects: a token instead of the account password, and where to get it.
+        const server = signInServer(prompt, kinds());
+        const advice = !server ? ''
+          : server.kind === 'azure'
+            ? server.secret
+              ? t('Azure DevOps: paste a Personal Access Token, not your account password. Create it in Azure DevOps under User settings → Personal access tokens (scope "Code: Read & write").')
+              : t('Azure DevOps: any name works here (your email, for example). The next question is for the access token.')
+            : server.secret && server.kind !== 'other'
+              ? t('{0}: paste a Personal Access Token, not your account password. Create it in the account settings on {1}.', SERVER_NAMES[server.kind], server.host)
+              : '';
         value = await vscode.window.showInputBox({
           title: t('Git needs your sign-in details'),
-          prompt,
+          prompt: advice ? `${prompt.trim()}  —  ${advice}` : prompt,
           password: /pass(word|phrase)|token/i.test(prompt),
           ignoreFocusOut: true,
         });

@@ -1,5 +1,6 @@
 // Single entry point for user actions coming from webviews, menus and the command palette.
 import { App } from './app';
+import { toHeadLines } from './git/hunks';
 import { parseNameStatus } from './git/parse';
 import { Repo } from './git/repo';
 import { FileChange } from './git/types';
@@ -10,8 +11,12 @@ import * as files from './ops/files';
 import * as history from './ops/history';
 import * as misc from './ops/misc';
 import * as sync from './ops/sync';
+import * as web from './ops/web';
+import * as worktree from './ops/worktree';
 
 export interface ActionContext {
+  /** Selected lines of the file in `path` (1-based, inclusive). */
+  lines?: [number, number];
   repo?: number;
   hashes?: string[];
   ref?: string;
@@ -71,6 +76,9 @@ async function dispatch(app: App, id: string, ctx: ActionContext): Promise<void>
     case 'skip': return misc.skipOp(app, repo);
     case 'undoCommit': return history.undoCommit(app, repo);
     case 'newTag': return history.createTag(app, repo);
+    case 'interactiveRebase': return history.interactiveRebase(app, repo, ctx.hashes?.[0]);
+    case 'worktrees': return worktree.manageWorktrees(app, repo);
+    case 'addWorktree': return worktree.addWorktree(app, repo, ctx.ref);
     // ---- refs
     case 'checkout': return ref ? void (await branch.checkout(app, repo, ref)) : undefined;
     case 'newBranchFrom': return branch.newBranch(app, repo, ref ?? hash);
@@ -107,10 +115,33 @@ async function dispatch(app: App, id: string, ctx: ActionContext): Promise<void>
     case 'openMerge': return fl[0] ? files.openMerge(app, repo, fl[0].path) : undefined;
     case 'history': {
       const p = ctx.path ?? (fl[0] ? repo.abs(fl[0].path) : undefined);
-      if (p) h.showLog({ path: p, repos: [repo.id] });
-      return;
+      if (!p) return;
+      if (!ctx.lines) return h.showLog({ path: p, repos: [repo.id] });
+      // History of the selected lines: they are counted in the last commit, not in the file being edited.
+      const lines = await toHeadLines(repo, repo.rel(p) ?? p, ctx.lines);
+      if (!lines) return h.notify('info', t('The selected lines are new: they are not committed yet, so they have no history.'));
+      return h.showLog({ path: p, lines, repos: [repo.id] });
     }
     case 'copyPath': return h.copy(fl.map(f => f.path).join('\n'));
+    // ---- one file from another commit, branch or tag
+    case 'fileFromRevision':
+    case 'compareFileWith': {
+      const rel = ctx.path ? repo.rel(ctx.path) : fl[0]?.path;
+      if (!rel) return;
+      return id === 'compareFileWith' ? files.compareFileWith(app, repo, rel, hash ?? ref) : files.fileFromRevision(app, repo, rel, hash ?? ref);
+    }
+    case 'revertFileChanges': return hash && fl[0] ? files.revertFileChanges(app, repo, hash, fl[0].path) : undefined;
+    // ---- pages on the server (GitHub, Azure DevOps, GitLab…)
+    case 'openOnServer':
+    case 'copyServerLink': {
+      const copy = id === 'copyServerLink';
+      const rel = ctx.path ? repo.rel(ctx.path) : fl[0]?.path;
+      if (hash) return web.openCommitOnServer(app, repo, hash, copy);
+      if (rel) return web.openFileOnServer(app, repo, rel, ctx.lines, copy);
+      return web.openBranchOnServer(app, repo, ref ?? repo.status?.head ?? 'HEAD');
+    }
+    case 'createPullRequest': return web.createPullRequest(app, repo, ref);
+    case 'moveToNewBranch': return branch.moveToNewBranch(app, repo);
     // ---- stashes
     case 'stashPop': return files.stashApply(app, repo, ctx.index ?? 0, true);
     case 'stashApply': return files.stashApply(app, repo, ctx.index ?? 0, false);
@@ -127,6 +158,11 @@ function actionTitle(id: string): string {
     case 'recover': return t('Recover earlier state');
     case 'undoCommit': return t('Undo last commit');
     case 'remotes': return t('Servers (remotes)');
+    case 'createPullRequest': return t('Create pull request');
+    case 'interactiveRebase': return t('Rework commits');
+    case 'worktrees': return t('Worktrees');
+    case 'openOnServer': return t('Open on server');
+    case 'moveToNewBranch': return t('Move commits to a new branch');
     default: return 'MegaGit';
   }
 }

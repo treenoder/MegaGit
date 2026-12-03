@@ -98,7 +98,7 @@ export function mountGuide(root: HTMLElement): void {
   nav = h('div', { class: 'nav-list' });
   content = h('div', { class: 'guide-content' });
   root.className = 'guide';
-  root.append(h('div', { class: 'guide-nav' }, h('div', { class: 'guide-title' }, icon('book'), t('MegaGit Guide')), h('div', { class: 'search-wrap' }, icon('search'), search), nav), content);
+  root.append(h('div', { class: 'guide-nav' }, h('div', { class: 'guide-title' }, icon('book'), t('MegaGit Guide')), h('div', { class: 'search-wrap' }, icon('search'), search), nav, h('div', { class: 'tut-nav-foot' }, h('button', { class: 'btn link', onclick: () => call('command', { id: 'megagit.tutorial' }) }, icon('mortar-board'), t('Interactive tutorial: practise in a sandbox')))), content);
   on<string>('topic', id => renderTopic(id));
   void call<{ topic?: string }>('init').then(init => renderTopic(init.topic || getState('topic', 'places')));
 }

@@ -1,9 +1,11 @@
 import { App, isKind } from '../app';
+import { conflictFact } from '../git/predict';
 import { Repo } from '../git/repo';
 import { Fact } from '../host';
 import { t, tn } from '../i18n';
 import { clip } from '../util';
 import { opInfo } from './catalog';
+import { createPullRequest } from './web';
 
 /** Number of changed tracked files (uncommitted work that an operation could touch). */
 export function dirtyCount(repo: Repo): number {
@@ -361,6 +363,9 @@ export async function merge(app: App, repo: Repo, name: string): Promise<void> {
       ? { kind: 'ok', text: t('`{0}` has no commits of its own, so it simply moves forward. No merge commit, no conflicts possible.', cur) }
       : { kind: 'info', text: tn(mine, '`{0}` has {n} commit of its own. A merge commit will join both lines. Conflicts are possible if the same lines were changed.|`{0}` has {n} commits of its own. A merge commit will join both lines. Conflicts are possible if the same lines were changed.', cur) },
   ];
+  // Try the merge in memory: a certain answer instead of "conflicts are possible".
+  const predicted = ff ? undefined : await conflictFact(repo, 'HEAD', name);
+  if (predicted) facts.push(predicted);
   const dirty = dirtyCount(repo);
   if (dirty) facts.push({ kind: 'warn', text: tn(dirty, 'You have {n} uncommitted changed file. Git will refuse to merge if it is affected — commit or stash first for a calm merge.|You have {n} uncommitted changed files. Git will refuse to merge if they are affected — commit or stash first for a calm merge.') });
   const res = await app.preview({
@@ -437,7 +442,7 @@ export async function rebase(app: App, repo: Repo, onto: string): Promise<void> 
         facts.push({ kind: 'danger', text: tn(pushed, '{n} of these commits is already on the server. After the rebase a normal push will be rejected and you will need a **force push**. Do this only on a branch nobody else uses.|{n} of these commits are already on the server. After the rebase a normal push will be rejected and you will need a **force push**. Do this only on a branch nobody else uses.') });
       }
     }
-    facts.push({ kind: 'info', text: t('If the same lines were changed on both sides, the rebase stops on that commit and asks you to resolve the conflict. You can always abort.') });
+    facts.push((await conflictFact(repo, 'HEAD', onto, true)) ?? { kind: 'info', text: t('If the same lines were changed on both sides, the rebase stops on that commit and asks you to resolve the conflict. You can always abort.') });
   }
   if (dirtyCount(repo)) facts.push({ kind: 'info', text: t('Your uncommitted changes will be put aside automatically and returned after the rebase.') });
   const res = await app.preview({
@@ -462,3 +467,76 @@ export async function rebase(app: App, repo: Repo, onto: string): Promise<void> 
 
 /** Lines for consequences lists. */
 export { clip, commitList };
+
+/**
+ * For protected branches (branch policies in Azure DevOps, protected branches in GitHub / GitLab):
+ * the commits made directly on the branch move to a new branch, and the branch returns to what the server has.
+ */
+export async function moveToNewBranch(app: App, repo: Repo): Promise<void> {
+  const st = repo.status;
+  const cur = st?.head;
+  const up = st?.upstream;
+  if (!st || !cur || !up || !repo.refs.some(r => r.kind === 'remote' && r.name === up)) {
+    app.host.notify('warn', app.label(repo) + t('This is for a branch that already exists on the server. Here an ordinary new branch is enough.'), [{ label: t('New Branch…'), run: () => newBranch(app, repo) }]);
+    return;
+  }
+  if (!st.ahead) {
+    app.host.notify('info', app.label(repo) + t('{0} has no unpushed commits to move.', cur));
+    return;
+  }
+  const remote = up.slice(0, up.indexOf('/'));
+  const facts: Fact[] = [{ kind: 'info', text: tn(st.ahead, '{n} commit moves to the new branch:|{n} commits move to the new branch:'), items: await commitList(repo, `${up}..HEAD`, st.ahead) }];
+  if (st.files.length) facts.push({ kind: 'ok', text: t('Your uncommitted changes stay as they are and come with you to the new branch.') });
+  const res = await app.preview({
+    op: 'moveToNewBranch',
+    title: t('Move commits to a new branch'),
+    danger: 1,
+    intro: t('Your new commits leave **{0}** and go to a new branch; **{0}** returns to the state the server has. This is the usual way to work when the main branch is protected: push the new branch and create a pull request.', cur),
+    facts,
+    diagram: {
+      type: 'graph',
+      before: `A B<A C<B D<C | ${cur}@D! ${up}@B`,
+      after: `A B<A C<B D<C | ${cur}@B ${up}@B new-branch@D!`,
+      note: t('The commits C and D do not change: only the labels move.'),
+    },
+    fields: [
+      { id: 'name', type: 'text', label: t('Branch name'), value: '', placeholder: t('for example: feature/login-page'), check: 'branch', taken: repo.refs.filter(r => r.kind === 'head').map(r => r.name), hint: t('Short, without spaces. A common style: feature/…, bugfix/…') },
+      { id: 'push', type: 'checkbox', label: t('Push the new branch and open the pull request page'), value: true, hint: t('The page opens in the browser on the server of this repository. The pull request is created only when you confirm it there.') },
+    ],
+    variants: {
+      field: 'push',
+      cases: {
+        true: { command: `git checkout -b <name>\ngit branch -f ${cur} ${up}\ngit push -u ${remote} <name>` },
+        false: { command: `git checkout -b <name>\ngit branch -f ${cur} ${up}` },
+      },
+    },
+    undo: t('Checkout {0} and merge the new branch into it: the commits are on {0} again.', cur),
+    confirm: t('Move Commits'),
+    required: true,
+  });
+  if (!res) return;
+  const name = String(res.values.name).trim();
+  const pushIt = !!res.values.push;
+  let pushed = false;
+  const ok = await app.run(t('Moving commits to {0}…', name), repo, async () => {
+    await repo.mutate(['checkout', '-b', name]);
+    await repo.mutate(['branch', '-f', cur, up]);
+    if (pushIt) {
+      // A failed push must not hide that the commits are already safe on the new branch.
+      try {
+        await repo.mutate(['push', '--set-upstream', remote, `${name}:${name}`]);
+        pushed = true;
+      } catch (e) {
+        app.fail(e, repo);
+      }
+    }
+    return true;
+  });
+  if (!ok) return;
+  if (pushed) {
+    app.host.notify('info', app.label(repo) + t('The commits are on {0} now and the branch is pushed. Finish the pull request in the browser.', name));
+    await createPullRequest(app, repo, name);
+  } else {
+    app.host.notify('info', app.label(repo) + t('The commits are on {0} now, and {1} is back in step with the server.', name, cur), pushIt ? [] : [{ label: t('Create Pull Request'), run: () => createPullRequest(app, repo, name) }]);
+  }
+}

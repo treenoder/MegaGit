@@ -2,6 +2,7 @@ import { promises as fs } from 'fs';
 import { ActionContext, runAction } from '../actions';
 import { App } from '../app';
 import { refMenu } from '../branches';
+import { allServers, webRepo } from '../ops/web';
 import { LogQuery, Repo } from '../git/repo';
 import { CommitFile, CommitRow, LogFilter, Ref, RepoInfo } from '../git/types';
 import { getLang } from '../i18n';
@@ -36,7 +37,7 @@ export class LogSession {
     if (filter.path) follow = await fs.stat(filter.path).then(st => st.isFile(), () => false);
     for (const repo of app.repos.repos) {
       if (filter.repos?.length && !filter.repos.includes(repo.id)) continue;
-      const query: Stream['query'] = { revs: [], order, author: filter.author || undefined, days: filter.days || undefined };
+      const query: Stream['query'] = { revs: [], order, author: filter.author || undefined, days: filter.days || undefined, code: filter.code?.trim() || undefined };
       if (filter.path) {
         const rel = repo.rel(filter.path);
         if (rel === undefined) continue;
@@ -45,6 +46,7 @@ export class LogSession {
         if (rel) {
           query.path = rel;
           query.follow = follow;
+          if (follow && filter.lines) query.lines = filter.lines;
         }
       }
       if (filter.refs?.length) {
@@ -258,7 +260,14 @@ export class LogBackend {
       case 'refMenu': {
         const repo = app.repos.get(p.repo as number);
         const ref = repo?.findRef(p.ref as string);
-        return repo && ref ? refMenu(repo, ref) : [];
+        return repo && ref ? refMenu(repo, ref, await webRepo(app, repo).catch(() => undefined)) : [];
+      }
+      case 'servers':
+        return allServers(app);
+      case 'openUrl': {
+        const url = String(p.url ?? '');
+        if (/^https?:\/\//i.test(url)) app.host.openExternal(url);
+        return;
       }
       case 'refresh':
         await app.repos.refreshAll();

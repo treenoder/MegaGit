@@ -5,6 +5,7 @@ import { GraphBuilder, GraphRow, SEG_BOTTOM, SEG_FULL } from '../core/graph';
 import type { DialogSpec } from '../core/host';
 import { t, tn } from '../core/i18n';
 import type { LogInit, RepoHead } from '../core/views/log';
+import { WebRepo, messageLinks } from '../core/weblinks';
 import { mountDialog } from './dialog';
 import { action, call, getState, on, setState } from './rpc';
 import { MenuItem, VList, button, clear, closeMenu, fmtFull, fmtTime, h, icon, menuBelow, setOps, showMenu, splitter, statusClass, statusTitle } from './ui';
@@ -17,6 +18,8 @@ const STRIPE = 4;
 let repos: RepoInfo[] = [];
 let refs: Record<number, Ref[]> = {};
 let heads: Record<number, RepoHead> = {};
+/** The server of every repository (GitHub, Azure DevOps…); a workspace may mix several. */
+let servers: Record<number, WebRepo> = {};
 let filter: LogFilter = {};
 let rows: CommitRow[] = [];
 let graph: GraphRow[] = [];
@@ -49,7 +52,9 @@ let branchQuery = '';
 const expanded = new Set<string>(getState<string[]>('expanded', []));
 
 const multi = () => repos.length > 1;
-const hasGraph = () => !(filter.text || filter.author || filter.days || filter.path);
+const hasGraph = () => !(filter.text || filter.code || filter.author || filter.days || filter.path);
+/** The search box looks into commit messages (false) or into the changed code (true). */
+let searchCode = false;
 const key = (c: CommitRow) => c[7] + ':' + c[0];
 const laneX = (l: number) => (multi() ? STRIPE : 0) + 11 + Math.min(l, MAX_LANES) * LANE;
 const graphWidth = (g: GraphRow | undefined) => (multi() ? STRIPE : 0) + 11 + (g && hasGraph() ? Math.min(g.width, MAX_LANES + 1) * LANE : LANE) + 2;
@@ -177,7 +182,7 @@ function showEmpty(error?: string): void {
       h('p', null, t('A repository is a folder whose history Git remembers. Create one to start saving versions of your work.')),
       h('div', { class: 'empty-actions' }, button({ icon: 'add', label: t('Create Repository'), cls: 'primary', onclick: () => call('command', { id: 'megagit.init' }) }), button({ icon: 'book', label: t('Open the Guide'), onclick: () => action('guide') })),
     );
-  } else if (filter.text || filter.author || filter.days || filter.path || filter.refs?.length || filter.repos?.length) {
+  } else if (filter.text || filter.code || filter.author || filter.days || filter.path || filter.refs?.length || filter.repos?.length) {
     emptyBox.append(icon('search', 'big'), h('h3', null, t('No commits match the filters')), h('div', { class: 'empty-actions' }, button({ icon: 'clear-all', label: t('Clear Filters'), onclick: () => setFilter({}) })));
   } else {
     emptyBox.append(
@@ -189,9 +194,28 @@ function showEmpty(error?: string): void {
   }
 }
 
+let searchMode: HTMLElement | undefined;
+
+function syncSearchMode(): void {
+  if (!searchMode || !searchInput) return;
+  searchMode.classList.toggle('on', searchCode);
+  searchMode.dataset.tip = searchCode
+    ? t('Searching in changed code\nShows the commits that added or removed the text you type — in any file. The way to find when a function or a setting appeared or disappeared. Click to search in commit messages again.')
+    : t('Search in changed code\nNow the search looks at commit messages. Click to look into the changes instead: it finds the commits that added or removed the text you type.');
+  searchInput.placeholder = searchCode ? t('Search: text in changed code') : t('Search: text or commit ID');
+}
+
+function applySearch(): void {
+  const value = searchInput.value.trim() || undefined;
+  setFilter({ ...filter, text: searchCode ? undefined : value, code: searchCode ? value : undefined });
+}
+
 function setFilter(f: LogFilter): void {
   filter = f;
-  if (searchInput && searchInput.value !== (f.text ?? '')) searchInput.value = f.text ?? '';
+  if (f.code) searchCode = true;
+  const shown = (searchCode ? f.code : f.text) ?? '';
+  if (searchInput && searchInput.value.trim() !== shown) searchInput.value = shown;
+  syncSearchMode();
   renderToolbar();
   renderBranches();
   void reload();
@@ -391,6 +415,7 @@ function commitMenu(x: number, y: number): void {
       { label: t('Edit Commit Message…'), icon: 'edit', op: 'reword', run: run('reword') },
       { label: t('Drop Commit…'), icon: 'trash', op: 'drop', danger: true, run: run('drop') },
       { label: t('Reset {0} to Here…', cur), icon: 'history', op: 'reset', danger: true, run: run('reset') },
+      { label: t('Rework Commits from Here…'), icon: 'list-ordered', run: run('interactiveRebase'), hint: t('Rework Commits from Here…') + '\n' + t('Interactive rebase in one screen: reorder, join, reword or remove this commit and all newer ones of the branch.') },
     );
   } else {
     items.push({ label: t('Squash {0} Commits…', hashes.length), icon: 'fold', op: 'squash', run: run('squash') });
@@ -400,6 +425,14 @@ function commitMenu(x: number, y: number): void {
     { label: t('Copy as Patch'), icon: 'clippy', run: run('patchCopy'), hint: t('Copy as Patch') + '\n' + t('A patch is a text file with the changes of a commit. It can be sent by mail or chat and applied elsewhere.') },
     { label: t('Save as Patch File…'), icon: 'save', run: run('patchSave') },
   );
+  const server = servers[repo];
+  if (one && server) {
+    items.push(
+      { separator: true },
+      { label: t('Open on {0}', server.name), icon: 'link-external', run: run('openOnServer'), hint: t('Open on {0}', server.name) + '\n' + t('Shows this commit in the browser, on the server of its repository.') },
+      { label: t('Copy Link to Commit'), icon: 'link', run: run('copyServerLink'), hint: t('Copy Link to Commit') + '\n' + t('A web address of this commit on the server: paste it into a chat or a task for a colleague.') },
+    );
+  }
   if (one && c) {
     const ls = labels.get(key(c)) ?? [];
     if (ls.length) items.push({ separator: true });
@@ -438,6 +471,22 @@ async function loadDetails(): Promise<void> {
   renderDetails();
 }
 
+/** Text of a commit message where "#123" and the like lead to the task or pull request on the server. */
+function linked(text: string, repo: number): (string | HTMLElement)[] {
+  const server = servers[repo];
+  const links = server ? messageLinks(server, text) : [];
+  if (!links.length) return [text];
+  const out: (string | HTMLElement)[] = [];
+  let pos = 0;
+  for (const l of links) {
+    if (l.start > pos) out.push(text.slice(pos, l.start));
+    out.push(h('a', { class: 'd-link', href: '#', 'data-tip': t('Open on {0}', server.name) + '\n' + l.url, onclick: (e: Event) => (e.preventDefault(), void call('openUrl', { url: l.url })) }, text.slice(l.start, l.end)));
+    pos = l.end;
+  }
+  if (pos < text.length) out.push(text.slice(pos));
+  return out;
+}
+
 function renderDetails(): void {
   clear(detailsPane);
   const d = details;
@@ -448,8 +497,8 @@ function renderDetails(): void {
   const repo = d.repo;
   const ls = labels.get(repo + ':' + d.hash) ?? [];
   const head = h('div', { class: 'd-head' });
-  head.append(h('div', { class: 'd-subject' }, d.subject));
-  if (d.body) head.append(h('pre', { class: 'd-body' }, d.body));
+  head.append(h('div', { class: 'd-subject' }, ...linked(d.subject, repo)));
+  if (d.body) head.append(h('pre', { class: 'd-body' }, ...linked(d.body, repo)));
   const meta = h('div', { class: 'd-meta' });
   meta.append(
     h('div', null, icon('account'), h('b', null, d.author), h('span', { class: 'dim' }, ` <${d.email}>`)),
@@ -512,6 +561,10 @@ function fileRow(d: CommitDetails, f: CommitFile): HTMLElement {
     showMenu(e.clientX, e.clientY, [
       { label: t('Show Diff'), icon: 'diff', run: () => open(true) },
       { label: t('Open Current Version of File'), icon: 'go-to-file', disabled: f.status === 'D', run: () => call('openFile', { repo: d.repo, path: f.path }) },
+      { separator: true },
+      { label: t('Compare This Version with My File'), icon: 'diff-single', disabled: f.status === 'D', run: () => action('compareFileWith', { repo: d.repo, hashes: [d.hash], files: [{ path: f.path }] }), hint: t('Compare This Version with My File') + '\n' + t('Shows how the file on your disk differs from the file as it was in this commit.') },
+      { label: t('Get This Version of the File…'), icon: 'desktop-download', disabled: f.status === 'D', run: () => action('fileFromRevision', { repo: d.repo, hashes: [d.hash], files: [{ path: f.path }] }), hint: t('Get This Version of the File…') + '\n' + t('Gives your file the content it had in this commit. Only this file changes; you review and commit the result yourself.') },
+      { label: t('Take Back the Changes of This File…'), icon: 'discard', run: () => action('revertFileChanges', { repo: d.repo, hashes: [d.hash], files: [{ path: f.path }] }), hint: t('Take Back the Changes of This File…') + '\n' + t('Undoes what this commit did to this one file. The rest of the commit and later changes stay.') },
       { separator: true },
       { label: t('Show History of This File'), icon: 'history', op: 'history', run: () => action('history', { repo: d.repo, files: [{ path: f.path }] }) },
       { label: t('Copy Path'), icon: 'copy', run: () => action('copyPath', { repo: d.repo, files: [{ path: f.path }] }) },
@@ -592,7 +645,8 @@ function renderToolbar(): void {
   }
   if (filter.path) {
     const name = filter.path.split(/[\\/]/).pop() ?? filter.path;
-    filters.append(chip(t('History of'), name, filter.path, () => undefined, () => setFilter({ ...filter, path: undefined })));
+    const range = filter.lines ? (filter.lines[0] === filter.lines[1] ? t('line {0}', filter.lines[0]) : t('lines {0}–{1}', filter.lines[0], filter.lines[1])) : '';
+    filters.append(chip(t('History of'), range ? `${name}, ${range}` : name, range ? filter.path + '\n' + t('Only the commits that changed these lines. The numbers are those of the last commit.') : filter.path, () => undefined, () => setFilter({ ...filter, path: undefined, lines: undefined })));
   }
 }
 
@@ -786,6 +840,10 @@ function applyInit(init: LogInit): void {
   refs = init.refs;
   heads = init.heads;
   showTips = init.showTips;
+  void call<Record<number, WebRepo>>('servers').then(s => {
+    servers = s ?? {};
+    if (details) renderDetails();
+  }, () => undefined);
   setOps(init.ops, init.showTips);
   filter = init.filter ?? {};
   pendingSelect = init.select;
@@ -817,12 +875,20 @@ export function mountLog(root: HTMLElement): void {
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   searchInput.addEventListener('input', () => {
     if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => setFilter({ ...filter, text: searchInput.value.trim() || undefined }), 350);
+    searchTimer = setTimeout(applySearch, searchCode ? 600 : 350);
   });
+  searchCode = getState<boolean>('searchCode', false) || !!filter.code;
+  searchMode = h('button', { class: 'search-mode', 'aria-label': t('Search in changed code'), onclick: () => {
+    searchCode = !searchCode;
+    setState('searchCode', searchCode);
+    applySearch();
+    searchInput.focus();
+  } }, icon('code'));
+  syncSearchMode();
   searchInput.addEventListener('keydown', e => {
     if (e.key === 'Escape' && searchInput.value) {
       searchInput.value = '';
-      setFilter({ ...filter, text: undefined });
+      setFilter({ ...filter, text: undefined, code: undefined });
     } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
       list.el.focus();
       if (focus < 0) select(0, 'single');
@@ -839,7 +905,7 @@ export function mountLog(root: HTMLElement): void {
     'div',
     { class: 'toolbar' },
     button({ icon: 'layout-sidebar-left', tip: t('Branches panel\nShow or hide the list of branches.'), onclick: toggle('branches', () => branchesPane) }),
-    h('div', { class: 'search-wrap' }, icon('search'), searchInput),
+    h('div', { class: 'search-wrap' }, icon('search'), searchInput, searchMode),
     h('div', { class: 'filters' }),
     h('span', { class: 'spacer' }),
     button({ icon: 'cloud-download', op: 'fetch', onclick: () => action('fetch') }),

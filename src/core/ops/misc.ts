@@ -223,14 +223,15 @@ export async function initRepo(app: App, folder: string): Promise<void> {
 }
 
 function validUrl(v: string): string | undefined {
-  return /^(https?:\/\/|ssh:\/\/|git@|file:\/\/|[A-Za-z]:[\\/]|\/|\.\.?[\\/])\S+$/.test(v.trim()) ? undefined : t('Enter the repository address, e.g. https://github.com/user/project.git');
+  // Azure DevOps addresses may start with the organization ("org@vs-ssh.visualstudio.com:v3/…") and contain "%20".
+  return /^(https?:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:|file:\/\/|[A-Za-z]:[\\/]|\/|\.\.?[\\/])\S+$/.test(v.trim()) ? undefined : t('Enter the repository address, e.g. https://github.com/user/project.git');
 }
 
 export async function addRemote(app: App, repo: Repo): Promise<void> {
   const remotes = await repo.remotes();
   const url = await app.host.input({
     title: t('Connect a server (remote)'),
-    prompt: t('Paste the repository address from GitHub / GitLab (the "Clone" button shows it).'),
+    prompt: t('Paste the repository address from GitHub, GitLab or Azure DevOps (the "Clone" button shows it).'),
     placeholder: 'https://github.com/user/project.git',
     validate: validUrl,
   });

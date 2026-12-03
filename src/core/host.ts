@@ -62,6 +62,34 @@ export interface CheckList {
   items: { id: string; label: string; desc?: string; checked: boolean; disabled?: boolean; sub?: string[]; warn?: string }[];
 }
 
+/** A commit in the list of an interactive rebase. */
+export interface TodoItem {
+  /** Full hash. */
+  id: string;
+  /** Subject line. */
+  label: string;
+  desc?: string;
+  /** Full commit message. */
+  message: string;
+  /** Already on the server: rewriting it needs a force push. */
+  pushed?: boolean;
+}
+
+/** Commits that can be reordered, joined, reworded or removed in one go. Newest first, like in the Log. */
+export interface TodoList {
+  title: string;
+  items: TodoItem[];
+}
+
+export type TodoAction = 'pick' | 'reword' | 'squash' | 'fixup' | 'drop';
+
+export interface TodoStep {
+  id: string;
+  action: TodoAction;
+  /** New message for 'reword'. */
+  message?: string;
+}
+
 export interface DialogSpec {
   /** Operation id (see ops/catalog.ts): used for "don't show again" and the guide link. */
   op: string;
@@ -75,6 +103,7 @@ export interface DialogSpec {
   /** Parts of the dialog that depend on the value of one field. */
   variants?: { field: string; cases: Record<string, Variant> };
   list?: CheckList;
+  todo?: TodoList;
   /** The git command(s) that will run, shown for learning. */
   command?: string;
   /** How to undo the operation. */
@@ -87,6 +116,8 @@ export interface DialogSpec {
 export interface DialogResult {
   values: Record<string, string | boolean>;
   checked: string[];
+  /** The edited list of `spec.todo`, in the order shown (newest first). */
+  todo?: TodoStep[];
   dontShowAgain?: boolean;
 }
 
@@ -136,6 +167,10 @@ export interface Host {
   /** Opens the 3-way merge editor for a conflicted file. */
   openMerge(repoRoot: string, relPath: string, ours: string, theirs: string): void;
   copy(text: string): void;
+  /** Opens a web address in the browser. */
+  openExternal(url: string): void;
+  /** Opens a folder as a project, in a new window when asked. */
+  openFolder(abs: string, newWindow: boolean): void;
   showLog(filter?: LogFilter, select?: { repo: number; hash: string }): void;
   showCommitView(): void;
   showGuide(topic?: string): void;

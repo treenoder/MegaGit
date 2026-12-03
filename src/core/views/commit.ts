@@ -1,3 +1,4 @@
+import { fileHunks, toggleHunk } from '../git/hunks';
 import { ActionContext, runAction, workingDiff } from '../actions';
 import { App } from '../app';
 import { Repo } from '../git/repo';
@@ -24,6 +25,8 @@ export interface CommitInit {
   viewMode: string;
   /** First run: show the welcome card. */
   welcome: boolean;
+  /** The interactive tutorial is running: the repositories shown belong to its sandbox. */
+  tutorial: boolean;
 }
 
 /** Backend of the Commit webview (changed files, commit message, stashes). */
@@ -65,7 +68,8 @@ export class CommitBackend {
       messages: host.getState<string[]>('messages', []),
       showTips: host.setting<string>('guidance') !== 'minimal',
       viewMode: host.getState<string>('commit.viewMode', 'tree'),
-      welcome: !host.getState<boolean>('welcomed', false),
+      welcome: !this.app.sandbox && !host.getState<boolean>('welcomed', false),
+      tutorial: this.app.sandbox,
     };
   }
 
@@ -105,6 +109,19 @@ export class CommitBackend {
       case 'open':
         if (repo) app.host.openFile(repo.abs(p.path as string), true);
         return;
+      case 'hunks':
+        return repo ? fileHunks(repo, p.path as string) : [];
+      case 'toggleHunk': {
+        // Partial commit: tick / untick one block of changes inside a file.
+        if (!repo) return [];
+        try {
+          await toggleHunk(repo, p.path as string, p.hunk as { staged: boolean; range: string });
+        } catch (e) {
+          app.fail(e, repo);
+        }
+        await app.repos.refreshNow(repo, false);
+        return fileHunks(repo, p.path as string);
+      }
       case 'commit':
         return commit(app, p as unknown as CommitRequest);
       case 'lastMessage':

@@ -12,6 +12,10 @@ export interface LogQuery {
   /** Path relative to the repo root. */
   path?: string;
   follow?: boolean;
+  /** Only commits that added or removed this text in the files ("pickaxe"). */
+  code?: string;
+  /** History of these lines (1-based, inclusive) of `path` as it is in the starting revision. */
+  lines?: [number, number];
   skip: number;
   count: number;
   order: 'date' | 'topo' | 'default';
@@ -194,16 +198,20 @@ export class Repo {
     if (q.text) args.push('--grep=' + q.text, '-i', '--fixed-strings');
     if (q.author) args.push('--author=' + q.author, '-i');
     if (q.days) args.push(`--since=${q.days}.days.ago`);
-    if (q.follow) args.push('--follow');
+    if (q.code) args.push('-S' + q.code);
+    const lineLog = q.lines && q.path;
+    // Line history follows renames by itself and does not accept a path filter; -s hides the patches it prints.
+    if (lineLog) args.push('-s', `-L${q.lines![0]},${q.lines![1]}:${q.path}`);
+    else if (q.follow) args.push('--follow');
     args.push(...q.revs);
     args.push('--');
-    if (q.path) args.push(q.path);
+    if (q.path && !lineLog) args.push(q.path);
     try {
       const res = await this.read(args, { quiet: q.skip > 0 });
       return parseLog(res.stdout, this.id);
     } catch (e) {
       // Empty repository (no commits yet) or a ref that doesn't exist here.
-      if (e instanceof GitError && /bad revision|does not have any commits|unknown revision|bad default revision/i.test(e.stderr)) return [];
+      if (e instanceof GitError && /bad revision|does not have any commits|unknown revision|bad default revision|has only \d+ lines|There is no path|no such path/i.test(e.stderr)) return [];
       throw e;
     }
   }

@@ -5,8 +5,8 @@ import { DialogResult, DialogSpec, Host, NotifyAction } from './host';
 import { t } from './i18n';
 
 export type ErrorKind =
-  | 'conflict' | 'identity' | 'rejected' | 'dirty' | 'auth' | 'nothing' | 'lock' | 'unmerged' | 'noUpstream'
-  | 'unrelated' | 'network' | 'exists' | 'untrackedOverwrite' | 'badName' | 'noGit' | 'inProgress' | 'other';
+  | 'conflict' | 'identity' | 'rejected' | 'protected' | 'dirty' | 'auth' | 'nothing' | 'lock' | 'unmerged' | 'noUpstream'
+  | 'worktree' | 'unrelated' | 'network' | 'exists' | 'untrackedOverwrite' | 'badName' | 'noGit' | 'inProgress' | 'other';
 
 export interface Explained {
   kind: ErrorKind;
@@ -23,13 +23,20 @@ export function explain(e: unknown): Explained {
     return { kind: 'conflict', text: t('Git stopped because of conflicts: the same lines were changed on both sides. Nothing is lost. Resolve the files in the "Conflicts" group of the Commit view, then press Continue — or press Abort to go back.') };
   if (has(/Please tell me who you are|unable to auto-detect email|empty ident name|user\.email|user\.name/i) && has(/ident|tell me who/i))
     return { kind: 'identity', text: t('Git does not know your name and email yet. They are written into every commit you make.') };
+  // Branch policies: Azure DevOps (TF402455), GitHub (GH006, GH013), GitLab and Bitbucket protected branches.
+  if (has(/TF402455|GH006|GH013|protected branch|repository rule violations|not allowed to push code to protected|Permission denied to update branch|branch permissions/i))
+    return { kind: 'protected', text: t('The server does not accept direct pushes to this branch: it is protected, and changes get into it only through a pull request. Nothing is lost — move your commits to a new branch, push it and create a pull request.') };
+  if (has(/TF401027|GenericContribute|Permission to \S+ denied to|You are not allowed to push code to this project|does not have write access/i))
+    return { kind: 'auth', text: t('Your account can read this repository but is not allowed to push to it. Ask the owner of the project for write (Contribute) access, or check that you are signed in with the right account.') };
+  if (has(/TF401019|Repository not found|repository '.*' not found|does not exist or you do not have permissions|The project you were looking for could not be found/i))
+    return { kind: 'auth', text: t('The server says this repository does not exist or your account has no access to it. Check the address (Servers…) and that you are signed in with the right account.') };
   if (has(/\[rejected\]|non-fast-forward|fetch first|Updates were rejected|stale info/i))
     return { kind: 'rejected', text: t('Push was rejected: the server has commits that you do not have yet. Update first (this downloads them and joins them with your work), then push again.') };
   if (has(/untracked working tree files would be (overwritten|removed)/i))
     return { kind: 'untrackedOverwrite', text: t('Git refused: some of your unversioned files would be overwritten by files from the other branch. Move, delete or commit these files first.') };
   if (has(/would be overwritten by|Please commit your changes or stash them|You have unstaged changes|you have uncommitted changes|Your index contains uncommitted changes|your local changes/i))
     return { kind: 'dirty', text: t('Git refused to continue because you have uncommitted changes that would be overwritten. Commit or stash them first — nothing was changed.') };
-  if (has(/Authentication failed|could not read Username|could not read Password|Permission denied \(publickey|terminal prompts disabled|HTTP 40[13]|returned error: 40[13]|Invalid username or password|access denied/i))
+  if (has(/Authentication failed|could not read Username|could not read Password|Permission denied \(publickey|terminal prompts disabled|HTTP 40[13]|returned error: 40[13]|Invalid username or password|access denied|TF400813|TF401444|not authorized to access this resource/i))
     return { kind: 'auth', text: t('The server did not accept your credentials. Check that you are signed in (access token or SSH key) and that you have access to this repository.') };
   if (has(/Could not resolve host|unable to access|Connection timed out|Could not read from remote repository|Failed to connect|Network is unreachable|Connection refused/i))
     return { kind: 'network', text: t('Could not reach the server. Check your internet connection, VPN and the remote address.') };
@@ -42,6 +49,8 @@ export function explain(e: unknown): Explained {
     return { kind: 'noUpstream', text: t('This branch is not connected to a branch on the server yet.') };
   if (has(/refusing to merge unrelated histories/i))
     return { kind: 'unrelated', text: t('These two branches have no common starting point, so Git refuses to merge them. This usually means they come from different projects.') };
+  const wt = /is already (?:checked out|used by worktree) at '([^']+)'/i.exec(o);
+  if (wt) return { kind: 'worktree', text: t('This branch is already open in another folder of this repository (a worktree): {0}. A branch can be open in one folder at a time — work with it there, or choose another branch.', wt[1]) };
   if (has(/already exists/i)) return { kind: 'exists', text: t('That name is already taken. Choose a different one.') };
   if (has(/is not a valid (branch|tag|ref) name|not a valid ref/i)) return { kind: 'badName', text: t('That name is not allowed. Use letters, digits, "-", "_", "/" and no spaces.') };
   if (has(/(rebase|merge|cherry-pick|revert) (is )?(already )?in progress|You have not concluded your merge|unmerged files|a rebase in progress|have unmerged paths/i))
@@ -78,6 +87,14 @@ export class App {
   /** Fired when a commit message should be put back into the commit box (after Undo Commit). */
   readonly onMessage = new Emitter<string>();
 
+  /**
+   * True while the interactive tutorial shows its sandbox project instead of the workspace.
+   * Nothing done there may leave traces in the user's settings or saved state.
+   */
+  sandbox = false;
+  /** Things the user did, for the tutorial: 'diff', 'log', 'fail:<kind>'… */
+  readonly onActivity = new Emitter<string>();
+
   /** Overridden by the extension: is any MegaGit UI visible? */
   isActive: () => boolean = () => true;
 
@@ -97,7 +114,8 @@ export class App {
   async preview(spec: DialogSpec): Promise<DialogResult | undefined> {
     const level = this.host.setting<string>('guidance') || 'full';
     const skipped = this.host.getState<string[]>('skipPreview', []);
-    let show = spec.required || spec.danger === 2;
+    // In the tutorial sandbox every preview is shown: the previews are what the lessons teach.
+    let show = spec.required || spec.danger === 2 || this.sandbox;
     if (!show) {
       if (level === 'full') show = !skipped.includes(spec.op);
       else if (level === 'risky') show = spec.danger >= 1 && !skipped.includes(spec.op);
@@ -107,8 +125,8 @@ export class App {
       for (const f of spec.fields ?? []) values[f.id] = f.value;
       return { values, checked: spec.list?.items.filter(i => i.checked && !i.disabled).map(i => i.id) ?? [] };
     }
-    const res = await this.host.dialog(spec);
-    if (res?.dontShowAgain && spec.danger < 2 && !spec.required && !skipped.includes(spec.op)) {
+    const res = await this.host.dialog(this.sandbox ? { ...spec, required: true } : spec);
+    if (res?.dontShowAgain && !this.sandbox && spec.danger < 2 && !spec.required && !skipped.includes(spec.op)) {
       this.host.setState('skipPreview', [...skipped, spec.op]);
     }
     return res;
@@ -132,6 +150,7 @@ export class App {
 
   fail(e: unknown, repo?: Repo): void {
     const ex = explain(e);
+    this.onActivity.fire('fail:' + ex.kind);
     const detail = e instanceof GitError ? `git ${e.args.join(' ')}\n\n${(e.stderr + '\n' + e.stdout).trim()}` : undefined;
     const prefix = repo ? this.label(repo) : '';
     const actions: NotifyAction[] = [];

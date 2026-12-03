@@ -6,7 +6,7 @@ import { GitError, chunkPaths } from '../git/exec';
 import { parseNameStatus } from '../git/parse';
 import { Repo } from '../git/repo';
 import { FileChange } from '../git/types';
-import { DiffRequest, Fact } from '../host';
+import { DiffRequest, Fact, PickItem } from '../host';
 import { t, tn } from '../i18n';
 import { ago, clip } from '../util';
 import { opInfo } from './catalog';
@@ -258,4 +258,136 @@ export async function unstash(app: App, repo: Repo): Promise<void> {
   else if (action === 'apply') await stashApply(app, repo, index, false);
   else if (action === 'show') await stashShow(app, repo, index);
   else if (action === 'drop') await stashDrop(app, repo, index);
+}
+
+// ------------------------------------------------------------------ a file from another commit or branch
+
+const revLabel = (repo: Repo, rev: string) => (repo.findRef(rev) ? rev : /^[0-9a-f]{40}$/.test(rev) ? rev.slice(0, 8) : rev);
+
+/** Chooses a branch or tag of the repository. */
+export async function pickRevision(app: App, repo: Repo, title: string): Promise<string | undefined> {
+  const items: PickItem<string>[] = [];
+  const add = (label: string, kind: string, icon: string) => {
+    const refs = repo.refs.filter(r => r.kind === kind && !r.current);
+    if (!refs.length) return;
+    items.push({ label, separator: true });
+    for (const r of kind === 'tag' ? refs.reverse() : refs) items.push({ label: r.name, description: r.hash.slice(0, 8), icon, value: r.name });
+  };
+  add(t('Local branches (on this computer)'), 'head', 'git-branch');
+  add(t('Remote branches (on the server)'), 'remote', 'cloud');
+  add(t('Tags'), 'tag', 'tag');
+  if (!items.length) {
+    app.host.notify('info', app.label(repo) + t('There is no other branch or tag to take the file from yet.'));
+    return undefined;
+  }
+  return app.host.pick(items, { title, placeholder: t('Choose a branch or tag') });
+}
+
+/** Does the file in the working folder differ from its state in `rev`? undefined = the file does not exist in `rev`. */
+async function differsFrom(repo: Repo, rev: string, relPath: string): Promise<boolean | undefined> {
+  const there = await repo.read(['cat-file', '-e', `${rev}:${relPath}`], { ok: [1, 128], quiet: true });
+  if (there.code !== 0) return undefined;
+  const d = await repo.read(['diff', '--quiet', rev, '--', relPath], { ok: [1], quiet: true });
+  return d.code === 1;
+}
+
+/** Shows how the file on disk differs from its state in another branch, tag or commit. */
+export async function compareFileWith(app: App, repo: Repo, relPath: string, rev?: string): Promise<void> {
+  rev ??= await pickRevision(app, repo, t('Compare {0} with…', relPath.split('/').pop() ?? relPath));
+  if (!rev) return;
+  const differs = await differsFrom(repo, rev, relPath);
+  if (differs === false) {
+    app.host.notify('info', t('No differences: your file is identical to the one in {0}.', revLabel(repo, rev)));
+    return;
+  }
+  app.host.openDiff({ repo: repo.root, path: relPath, left: differs === undefined ? 'empty' : { ref: rev }, right: 'working', title: `${relPath.split('/').pop()} (${revLabel(repo, rev)} ↔ ${t('your file')})`, pin: true });
+}
+
+/**
+ * Gives a file the content it has in another commit, branch or tag.
+ * The result is an ordinary uncommitted change: it can be reviewed, committed or rolled back.
+ */
+export async function fileFromRevision(app: App, repo: Repo, relPath: string, rev?: string): Promise<void> {
+  const name = relPath.split('/').pop() ?? relPath;
+  rev ??= await pickRevision(app, repo, t('Get {0} from…', name));
+  if (!rev) return;
+  const label = revLabel(repo, rev);
+  const differs = await differsFrom(repo, rev, relPath);
+  if (differs === undefined) {
+    app.host.notify('warn', app.label(repo) + t('{0} does not exist in {1}, so there is no version to take.', relPath, label));
+    return;
+  }
+  if (!differs) {
+    app.host.notify('info', app.label(repo) + t('Nothing to do: your {0} is already identical to the one in {1}.', name, label));
+    return;
+  }
+  const dirty = repo.status?.files.some(f => f.path === relPath && f.kind !== 'untracked') ?? false;
+  const facts: Fact[] = [
+    { kind: 'info', text: t('Only this one file changes. Branches and commits stay as they are.') },
+    { kind: 'ok', text: t('The result appears in the Commit view as a usual change: look at the diff, then commit it — or roll it back.') },
+  ];
+  if (dirty) facts.unshift({ kind: 'danger', text: t('Your uncommitted edits in `{0}` will be replaced and cannot be restored. Commit or stash them first if you need them.', relPath) });
+  const res = await app.preview({
+    op: 'fileFromRevision',
+    title: t('Get {0} from {1}', name, label),
+    danger: dirty ? 2 : 0,
+    intro: t('The file **{0}** gets the content it has in **{1}**. This is the way to bring back an old version of one file, or to take one file from a colleague\'s branch without merging the whole branch.', relPath, label),
+    facts,
+    diagram: { type: 'zones', before: { work: [name], local: [`${name} @ ${label}`] }, after: { work: [`${name} @ ${label}`], local: [`${name} @ ${label}`] } },
+    command: `git restore --source=${label} --worktree -- ${relPath}`,
+    undo: dirty ? undefined : t('Rollback the file in the Commit view: it returns to the last commit.'),
+    confirm: t('Get This Version'),
+  });
+  if (!res) return;
+  const ok = await app.run(t('Getting {0} from {1}…', name, label), repo, async () => {
+    await repo.mutate(['restore', `--source=${rev}`, '--worktree', '--', relPath]);
+    return true;
+  });
+  if (!ok) return;
+  app.host.notify('info', app.label(repo) + t('{0} now has the content from {1}. It is an uncommitted change.', name, label), [
+    { label: t('Show Diff'), run: () => app.host.openDiff({ repo: repo.root, path: relPath, left: { ref: 'HEAD' }, right: 'working', pin: true }) },
+    { label: t('Open Commit View'), run: () => app.host.showCommitView() },
+  ]);
+}
+
+/** Takes back what one commit did to one file, leaving the rest of the commit in place. */
+export async function revertFileChanges(app: App, repo: Repo, hash: string, relPath: string): Promise<void> {
+  const name = relPath.split('/').pop() ?? relPath;
+  const short = hash.slice(0, 8);
+  const patch = (await repo.read(['show', '--format=', '--binary', '--no-color', '--no-ext-diff', hash, '--', relPath])).stdout;
+  if (!patch.trim()) {
+    app.host.notify('info', app.label(repo) + t('Commit {0} did not change {1}.', short, relPath));
+    return;
+  }
+  const check = await repo.read(['apply', '-R', '--check', '--whitespace=nowarn', '-'], { input: patch, ok: [1, 128], quiet: true });
+  if (check.code !== 0) {
+    app.host.notify('warn', app.label(repo) + t('These lines of {0} were changed again after commit {1}, so its changes cannot be taken back automatically. Open the diff of the commit and edit the file by hand.', name, short), [
+      { label: t('Open Current Version of File'), run: () => app.host.openFile(repo.abs(relPath), true) },
+    ]);
+    return;
+  }
+  const subject = await repo.subject(hash).catch(() => '');
+  const res = await app.preview({
+    op: 'revertFileChanges',
+    title: t('Take back the changes of {0}', name),
+    danger: 0,
+    intro: t('Undoes what commit **{0}** did to **{1}** — and only to this file. Everything else from that commit stays. Later changes of the file are kept too.', short, relPath),
+    facts: [
+      { kind: 'info', text: t('Commit: {0}', subject || short) },
+      { kind: 'ok', text: t('The result appears in the Commit view as a usual change: look at the diff, then commit it — or roll it back.') },
+    ],
+    command: `git show ${short} -- ${relPath} | git apply -R`,
+    undo: t('Rollback the file in the Commit view (if it had no other uncommitted edits).'),
+    confirm: t('Take Back'),
+  });
+  if (!res) return;
+  const ok = await app.run(t('Taking back the changes…'), repo, async () => {
+    await repo.mutate(['apply', '-R', '--whitespace=nowarn', '-'], { input: patch });
+    return true;
+  });
+  if (ok) {
+    app.host.notify('info', app.label(repo) + t('The changes of commit {0} in {1} are taken back. It is an uncommitted change.', short, name), [
+      { label: t('Show Diff'), run: () => app.host.openDiff({ repo: repo.root, path: relPath, left: { ref: 'HEAD' }, right: 'working', pin: true }) },
+    ]);
+  }
 }

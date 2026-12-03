@@ -2,7 +2,7 @@
   "name": "megagit",
   "displayName": "MegaGit",
   "description": "%ext.description%",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "publisher": "megagit",
   "license": "MIT",
   "repository": {
@@ -219,6 +219,18 @@
         "icon": "$(book)"
       },
       {
+        "command": "megagit.tutorial",
+        "title": "%cmd.tutorial%",
+        "category": "MegaGit",
+        "icon": "$(mortar-board)"
+      },
+      {
+        "command": "megagit.tutorialExit",
+        "title": "%cmd.tutorialExit%",
+        "category": "MegaGit",
+        "icon": "$(sign-out)"
+      },
+      {
         "command": "megagit.refresh",
         "title": "%cmd.refresh%",
         "category": "MegaGit",
@@ -244,6 +256,61 @@
         "command": "megagit.revealCommit",
         "title": "%cmd.revealCommit%",
         "category": "MegaGit"
+      },
+      {
+        "command": "megagit.openOnServer",
+        "title": "%cmd.openOnServer%",
+        "category": "MegaGit",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "megagit.copyServerLink",
+        "title": "%cmd.copyServerLink%",
+        "category": "MegaGit",
+        "icon": "$(link)"
+      },
+      {
+        "command": "megagit.createPullRequest",
+        "title": "%cmd.createPullRequest%",
+        "category": "MegaGit",
+        "icon": "$(git-pull-request-create)"
+      },
+      {
+        "command": "megagit.moveToNewBranch",
+        "title": "%cmd.moveToNewBranch%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.toggleInlineBlame",
+        "title": "%cmd.toggleInlineBlame%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.compareWithBranch",
+        "title": "%cmd.compareWithBranch%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.fileFromBranch",
+        "title": "%cmd.fileFromBranch%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.lineHistory",
+        "title": "%cmd.lineHistory%",
+        "category": "MegaGit"
+      },
+      {
+        "command": "megagit.interactiveRebase",
+        "title": "%cmd.interactiveRebase%",
+        "category": "MegaGit",
+        "icon": "$(list-ordered)"
+      },
+      {
+        "command": "megagit.worktrees",
+        "title": "%cmd.worktrees%",
+        "category": "MegaGit",
+        "icon": "$(folder-library)"
       }
     ],
     "submenus": [
@@ -257,6 +324,10 @@
         {
           "command": "megagit.revealCommit",
           "when": "false"
+        },
+        {
+          "command": "megagit.tutorialExit",
+          "when": "megagit.tutorial"
         }
       ],
       "megagit.fileMenu": [
@@ -276,6 +347,27 @@
         {
           "command": "megagit.rollbackFile",
           "group": "2_change@1"
+        },
+        {
+          "command": "megagit.openOnServer",
+          "group": "3_server@1"
+        },
+        {
+          "command": "megagit.copyServerLink",
+          "group": "3_server@2"
+        },
+        {
+          "command": "megagit.compareWithBranch",
+          "group": "1_see@4"
+        },
+        {
+          "command": "megagit.fileFromBranch",
+          "group": "2_change@2"
+        },
+        {
+          "command": "megagit.lineHistory",
+          "group": "1_see@2",
+          "when": "editorTextFocus"
         }
       ],
       "editor/context": [
@@ -309,6 +401,11 @@
           "command": "megagit.openSettings",
           "when": "view == megagit.commit || view == megagit.log",
           "group": "navigation@2"
+        },
+        {
+          "command": "megagit.tutorial",
+          "when": "view == megagit.commit || view == megagit.log",
+          "group": "0_learn@1"
         },
         {
           "command": "megagit.rescan",
@@ -441,6 +538,36 @@
           "order": 8,
           "scope": "machine",
           "description": "%cfg.gitPath%"
+        },
+        "megagit.servers": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "github",
+              "gitlab",
+              "bitbucket",
+              "azure",
+              "gitea"
+            ]
+          },
+          "order": 9,
+          "markdownDescription": "%cfg.servers%"
+        },
+        "megagit.autoFetch": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 1440,
+          "order": 10,
+          "description": "%cfg.autoFetch%"
+        },
+        "megagit.inlineBlame": {
+          "type": "boolean",
+          "default": true,
+          "order": 11,
+          "description": "%cfg.inlineBlame%"
         }
       }
     },
@@ -450,6 +577,17 @@
         "title": "%wt.title%",
         "description": "%wt.description%",
         "steps": [
+          {
+            "id": "tutorial",
+            "title": "%wt.tutorial.title%",
+            "description": "%wt.tutorial.description%",
+            "media": {
+              "markdown": "media/walkthrough/tutorial.md"
+            },
+            "completionEvents": [
+              "onCommand:megagit.tutorial"
+            ]
+          },
           {
             "id": "commit",
             "title": "%wt.commit.title%",

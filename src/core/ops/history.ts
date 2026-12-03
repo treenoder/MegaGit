@@ -4,13 +4,14 @@ import * as os from 'os';
 import * as path from 'path';
 import { App } from '../app';
 import { Repo } from '../git/repo';
-import { Fact, Variant } from '../host';
+import { Fact, TodoStep, Variant } from '../host';
 import { t, tn } from '../i18n';
 import { commitList, dirtyCount, headName, shortHash } from './branch';
 import { opInfo } from './catalog';
 import { recover } from './misc';
 
 interface RebasePlan {
+  todo?: string;
   actions?: Record<string, string>;
   move?: { after: string; hashes: string[] };
   message?: string;
@@ -439,4 +440,144 @@ export async function createPatch(app: App, repo: Repo, hashes: string[], toClip
   } else {
     await app.host.saveFile(`${shortHash(hashes[0])}.patch`, text);
   }
+}
+
+// ------------------------------------------------------------------ interactive rebase
+
+const MAX_TODO = 100;
+
+/** Removes message files of interactive rebases that finished (or were abandoned) long ago. */
+async function sweepRebaseFiles(): Promise<void> {
+  const dir = os.tmpdir();
+  const old = Date.now() - 7 * 24 * 3600 * 1000;
+  for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+    if (!name.startsWith('megagit-rebase-')) continue;
+    const p = path.join(dir, name);
+    const st = await fs.stat(p).catch(() => undefined);
+    if (st && st.mtimeMs < old) await fs.rm(p, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Turns the edited list (oldest first) into a rebase todo. Messages are set with "exec git commit --amend -F <file>",
+ * so git never has to open an editor and every commit gets exactly the text the user wrote.
+ */
+export function buildTodo(steps: TodoStep[], original: Map<string, string>, messageFile: (i: number) => string): { todo: string; files: { path: string; text: string }[] } | string {
+  const lines: string[] = [];
+  const files: { path: string; text: string }[] = [];
+  let group: { message: string; changed: boolean } | undefined;
+  const flush = () => {
+    if (group?.changed) {
+      const file = messageFile(files.length);
+      files.push({ path: file, text: group.message.replace(/\s*$/, '\n') });
+      lines.push(`exec git commit --amend --no-verify -q -F "${file.replace(/\\/g, '/')}"`);
+    }
+    group = undefined;
+  };
+  for (const s of steps) {
+    const own = original.get(s.id) ?? '';
+    if (s.action === 'drop') continue;
+    if (s.action === 'squash' || s.action === 'fixup') {
+      if (!group) return t('The oldest commit that stays has nothing older to be squashed into. Choose "Keep" for it.');
+      lines.push(`fixup ${s.id}`);
+      if (s.action === 'squash') {
+        group.message = group.message.trimEnd() + '\n\n' + own.trim();
+        group.changed = true;
+      }
+      continue;
+    }
+    flush();
+    lines.push(`pick ${s.id}`);
+    const text = s.action === 'reword' ? (s.message ?? '').trim() : '';
+    group = { message: text || own, changed: !!text && text !== own.trim() };
+  }
+  flush();
+  if (!lines.length) return t('Every commit is marked for removal. To throw commits away use "Reset" or "Drop Commit" instead.');
+  return { todo: lines.join('\n') + '\n', files };
+}
+
+/**
+ * "Interactive rebase" in one screen: reorder, join, reword or remove the commits from `from` up to the tip of the branch.
+ * Without `from` it offers the commits that are not pushed yet.
+ */
+export async function interactiveRebase(app: App, repo: Repo, from?: string): Promise<void> {
+  const cur = headName(repo);
+  const up = repo.status?.upstream && repo.hasRef(repo.status.upstream) ? repo.status.upstream : undefined;
+  if (!from) {
+    const range = up ? `${up}..HEAD` : 'HEAD';
+    const res = await repo.read(['rev-list', '--first-parent', `-n${up ? MAX_TODO : 10}`, range], { ok: [128], quiet: true });
+    const list = res.stdout.split('\n').filter(Boolean);
+    if (!list.length) {
+      app.host.notify('info', app.label(repo) + t('All commits of {0} are already on the server. To rework older commits, right-click a commit in the Log and choose "Rework Commits from Here…".', cur), [{ label: t('Open Log'), run: () => app.host.showLog() }]);
+      return;
+    }
+    from = list[list.length - 1];
+  }
+  if (!(await ensureOnBranchTip(app, repo, from))) return;
+  const hasParent = (await repo.parents(from)).length > 0;
+  const range = hasParent ? `${from}^..HEAD` : 'HEAD';
+  if ((await repo.count(`--merges ${range}`)) > 0) {
+    app.host.notify('warn', app.label(repo) + t('There are merge commits between this commit and the tip of the branch. Rewriting history across merges is risky, so MegaGit does not do it. Use "Revert Commit" instead, or do it from the terminal.'));
+    return;
+  }
+  const raw = await repo.read(['log', '-z', '--format=%H%x1f%an%x1f%at%x1f%B', range]);
+  const commits = raw.stdout.split('\0').filter(s => s.trim()).map(rec => {
+    const [hash, author, time, ...body] = rec.replace(/^\n+/, '').split('\x1f');
+    const message = body.join('\x1f').trim();
+    return { hash, author, time: +time, message, subject: message.split('\n')[0] };
+  });
+  if (commits.length > MAX_TODO) {
+    app.host.notify('warn', app.label(repo) + t('That is {0} commits — too many to rework in one go (the limit is {1}). Start from a newer commit.', commits.length, MAX_TODO));
+    return;
+  }
+  const unpushed = new Set(up ? (await repo.read(['rev-list', `${up}..HEAD`], { ok: [128], quiet: true })).stdout.split('\n').filter(Boolean) : commits.map(c => c.hash));
+  const pushed = commits.filter(c => !unpushed.has(c.hash)).length;
+  const facts: Fact[] = [
+    { kind: 'info', text: t('**Keep** leaves a commit as it is. **Edit message** changes its text. **Squash** joins it with the older commit below it (the messages are joined too); **Squash, drop message** joins the changes only. **Remove** throws the commit and its changes away. The arrows change the order.') },
+  ];
+  if (pushed) facts.push(pushedFact(pushed));
+  if (dirtyCount(repo)) facts.push({ kind: 'info', text: t('Your uncommitted changes will be put aside automatically and returned afterwards.') });
+  const res = await app.preview({
+    op: 'interactiveRebase',
+    title: tn(commits.length, 'Rework {n} commit of {0}|Rework {n} commits of {0}', cur),
+    danger: 1,
+    intro: t('Tidy up your commits before you share them: put them in a sensible order, join small "fix typo" commits with the commit they belong to, improve the messages, remove what is not needed. Git re-creates the commits from the oldest changed one up to the tip of **{0}**.', cur),
+    facts,
+    todo: {
+      title: t('Commits, newest on top (as in the Log)'),
+      items: commits.map(c => ({ id: c.hash, label: c.subject, desc: `${shortHash(c.hash)} · ${c.author}`, message: c.message, pushed: !unpushed.has(c.hash) })),
+    },
+    command: `git rebase -i ${hasParent ? shortHash(from) + '^' : '--root'}`,
+    undo: t('Right after it: the "Undo" button in the notification. Later: "Recover Earlier State…" returns the branch to any earlier moment.'),
+    confirm: t('Rework Commits'),
+    required: true,
+  });
+  if (!res?.todo) return;
+  // The dialog lists newest first; git wants oldest first.
+  const steps = [...res.todo].reverse();
+  const oldestFirst = [...commits].reverse();
+  if (steps.length === oldestFirst.length && steps.every((s, i) => s.id === oldestFirst[i].hash && (s.action === 'pick' || (s.action === 'reword' && (s.message ?? '').trim() === oldestFirst[i].message)))) {
+    app.host.notify('info', t('Nothing was changed, so the commits stay as they are.'));
+    return;
+  }
+  const known = new Map(commits.map(c => [c.hash, c.message]));
+  if (steps.some(s => !known.has(s.id))) return;
+  void sweepRebaseFiles();
+  const dir = path.join(os.tmpdir(), `megagit-rebase-${process.pid}-${Date.now()}`);
+  const built = buildTodo(steps, known, i => path.join(dir, `message-${i}.txt`));
+  if (typeof built === 'string') {
+    app.host.notify('warn', built);
+    return;
+  }
+  await fs.mkdir(dir, { recursive: true });
+  for (const f of built.files) await fs.writeFile(f.path, f.text);
+  const prev = repo.status?.oid ?? undefined;
+  const ok = await app.run(t('Reworking commits…'), repo, async () => {
+    await scriptedRebase(app, repo, from!, { todo: built.todo });
+    return true;
+  });
+  // After a conflict the rebase continues later and still needs the message files.
+  const st = await repo.loadStatus().catch(() => undefined);
+  if (!st || st.state === 'none') await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  if (ok) app.done(repo, t('Commits reworked. Check the result in the Log.'), prev, [{ label: t('Show in Log'), run: () => app.host.showLog() }]);
 }

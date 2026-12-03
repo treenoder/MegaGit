@@ -1,4 +1,4 @@
-// Webviews: the Commit view (side bar), the Log view (bottom panel), the Guide tab and preview dialogs.
+// Webviews: the Commit view (side bar), the Log view (bottom panel), the Guide and Tutorial tabs and preview dialogs.
 import { randomBytes } from 'crypto';
 import * as vscode from 'vscode';
 import { ActionContext, runAction } from '../core/actions';
@@ -6,11 +6,12 @@ import { App } from '../core/app';
 import { LogFilter } from '../core/git/types';
 import { DialogResult, DialogSpec } from '../core/host';
 import { getLang, t } from '../core/i18n';
+import type { Tutorial } from '../core/tutorial/engine';
 import { CommitBackend } from '../core/views/commit';
 import { DialogService } from '../core/views/dialogs';
 import { LogBackend } from '../core/views/log';
 
-type Kind = 'commit' | 'log' | 'guide' | 'dialog';
+type Kind = 'commit' | 'log' | 'guide' | 'dialog' | 'tutorial';
 interface Request {
   type: string;
   id: number;
@@ -29,6 +30,8 @@ export class Views {
   private logView?: vscode.WebviewView;
   private guidePanel?: vscode.WebviewPanel;
   private dialogPanel?: vscode.WebviewPanel;
+  private tutorialPanel?: vscode.WebviewPanel;
+  private tutorial?: Tutorial;
   private logViewport = { w: 0, h: 0 };
   private guideTopic?: string;
   /** Requests served per view, for diagnostics and the smoke test. */
@@ -52,7 +55,7 @@ export class Views {
 
   /** Is any MegaGit UI on screen? Background refreshes are postponed otherwise. */
   anyVisible(): boolean {
-    return !!(this.commitView?.visible || this.logView?.visible || this.dialogPanel?.visible);
+    return !!(this.commitView?.visible || this.logView?.visible || this.dialogPanel?.visible || (this.tutorial?.active && this.tutorialPanel?.visible));
   }
 
   private post(webview: vscode.Webview | undefined, name: string, data: unknown): void {
@@ -80,6 +83,7 @@ export class Views {
     this.setup(view.webview, kind);
     view.onDidChangeVisibility(() => {
       if (view.visible) this.app.repos.flushDirty();
+      if (view.visible && kind === 'log') this.app.onActivity.fire('log');
       this.updateBadge();
     });
     view.onDidDispose(() => {
@@ -102,6 +106,10 @@ export class Views {
     if (this.commitView) this.commitView.webview.html = this.html(this.commitView.webview, 'commit');
     if (this.logView) this.logView.webview.html = this.html(this.logView.webview, 'log');
     if (this.guidePanel) this.guidePanel.webview.html = this.html(this.guidePanel.webview, 'guide');
+    if (this.tutorialPanel) {
+      this.tutorialPanel.title = t('Git Tutorial');
+      this.tutorialPanel.webview.html = this.html(this.tutorialPanel.webview, 'tutorial');
+    }
   }
 
   private async serve(webview: vscode.Webview, kind: Kind, m: Request): Promise<void> {
@@ -143,6 +151,7 @@ export class Views {
       if (method === 'action') return runAction(this.app, p.id as string, p.ctx as ActionContext);
     }
     if (kind === 'dialog' && method === 'init') return this.dialogs.current();
+    if (kind === 'tutorial') return this.tutorial?.handle(method, p);
     return undefined;
   }
 
@@ -196,5 +205,44 @@ export class Views {
     this.guidePanel = panel;
     panel.onDidDispose(() => (this.guidePanel = undefined));
     this.setup(panel.webview, 'guide');
+  }
+
+  // ------------------------------------------------------------------ tutorial
+
+  /** Connects the tutorial engine: its page is served and kept up to date from here. */
+  attachTutorial(tutorial: Tutorial): void {
+    this.tutorial = tutorial;
+    this.ctx.subscriptions.push({ dispose: tutorial.onState.on(s => this.post(this.tutorialPanel?.webview, 'state', s)) });
+  }
+
+  /** Editor column for files and diffs opened while the tutorial page is on screen: next to it, not over it. */
+  columnBesideTutorial(): vscode.ViewColumn | undefined {
+    const panel = this.tutorialPanel;
+    if (!this.tutorial?.active || !panel?.visible || !panel.viewColumn) return undefined;
+    return panel.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
+  }
+
+  showTutorial(lesson?: string): void {
+    const tutorial = this.tutorial;
+    if (!tutorial) return;
+    if (this.tutorialPanel) {
+      this.tutorialPanel.reveal();
+      if (lesson) this.post(this.tutorialPanel.webview, 'open', lesson);
+      return;
+    }
+    tutorial.openLesson = lesson;
+    const panel = vscode.window.createWebviewPanel('megagit.tutorial', t('Git Tutorial'), { viewColumn: vscode.ViewColumn.Active }, { retainContextWhenHidden: true });
+    panel.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, 'media', 'icon.svg');
+    this.tutorialPanel = panel;
+    panel.onDidDispose(() => {
+      this.tutorialPanel = undefined;
+      if (!tutorial.active) return;
+      // The practice project is still shown instead of the user's repositories: do not leave them wondering why.
+      this.app.host.notify('info', t('The tutorial is still open: MegaGit shows the practice project instead of your repositories.'), [
+        { label: t('Back to Tutorial'), run: () => this.showTutorial() },
+        { label: t('Exit Tutorial'), run: () => tutorial.exit() },
+      ]);
+    });
+    this.setup(panel.webview, 'tutorial');
   }
 }

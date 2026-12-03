@@ -7,7 +7,7 @@ import { revUri, sideUri } from './content';
 import type { Views } from './webviews';
 
 /** State that follows the user everywhere; everything else is kept per workspace. */
-const GLOBAL_STATE = new Set(['welcomed', 'skipPreview']);
+const GLOBAL_STATE = new Set(['welcomed', 'skipPreview', 'tutorial.done', 'tutorial.last']);
 
 export class VsHost implements Host {
   views!: Views;
@@ -96,7 +96,7 @@ export class VsHost implements Host {
 
   openDiff(req: DiffRequest): void {
     const [left, right] = this.uris(req);
-    void vscode.commands.executeCommand('vscode.diff', left, right, this.title(req), { preview: !req.pin, preserveFocus: !req.pin });
+    void vscode.commands.executeCommand('vscode.diff', left, right, this.title(req), { preview: !req.pin, preserveFocus: !req.pin, viewColumn: this.views.columnBesideTutorial() });
   }
 
   openChanges(title: string, reqs: DiffRequest[]): void {
@@ -113,7 +113,7 @@ export class VsHost implements Host {
   }
 
   openFile(abs: string, pin?: boolean): void {
-    vscode.window.showTextDocument(vscode.Uri.file(abs), { preview: !pin, preserveFocus: !pin }).then(undefined, () => {
+    vscode.window.showTextDocument(vscode.Uri.file(abs), { preview: !pin, preserveFocus: !pin, viewColumn: this.views.columnBesideTutorial() }).then(undefined, () => {
       void vscode.commands.executeCommand('vscode.open', vscode.Uri.file(abs));
     });
   }
@@ -133,6 +133,14 @@ export class VsHost implements Host {
   copy(text: string): void {
     void vscode.env.clipboard.writeText(text);
     vscode.window.setStatusBarMessage('$(clippy) ' + t('Copied to clipboard'), 2500);
+  }
+
+  openExternal(url: string): void {
+    if (/^https?:\/\//i.test(url)) void vscode.env.openExternal(vscode.Uri.parse(url, true));
+  }
+
+  openFolder(abs: string, newWindow: boolean): void {
+    void vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(abs), { forceNewWindow: newWindow });
   }
 
   showLog(filter?: LogFilter, select?: { repo: number; hash: string }): void {

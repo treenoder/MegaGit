@@ -43,7 +43,7 @@ export const OP_TOPIC: Record<string, string> = {
   deleteBranch: 'merge', deleteRemoteBranch: 'merge', merge: 'merge', mergeFf: 'merge', rebase: 'keep-fresh', cherryPick: 'cherry', revert: 'revert-pushed',
   reset: 'remove-commits', undoCommit: 'undo-commit', reword: 'fix-message', squash: 'remove-commits', drop: 'remove-commits', stash: 'pause',
   unstash: 'pause', tag: 'tags', checkoutRevision: 'detached', abort: 'conflicts', continueOp: 'conflicts', recover: 'recover', ignore: 'ignore',
-  history: 'see', annotate: 'see', resolve: 'conflicts', init: 'first-commit',
+  history: 'see', annotate: 'see', resolve: 'conflicts', init: 'first-commit', moveToNewBranch: 'protected', interactiveRebase: 'remove-commits', worktree: 'worktrees', worktreeRemove: 'worktrees',
 };
 
 export function guideTopics(): GuideTopic[] {
@@ -343,6 +343,46 @@ export function guideTopics(): GuideTopic[] {
       tips: [t('Only if you deliberately rewrote your own commits (amend, rebase, squash) on a branch nobody else uses: **Force Push** replaces the server branch with yours.')],
     },
     {
+      id: 'protected',
+      group: 'trouble',
+      title: t('The server refuses pushes to the main branch'),
+      lead: t('In many teams the main branch is protected (a "branch policy" in Azure DevOps, a "protected branch" in GitHub and GitLab): changes get into it only through a pull request that colleagues review.'),
+      steps: [
+        { text: t('Already committed to the protected branch? Move the commits to a new branch — the protected one returns to the state of the server.'), button: { label: t('Move Commits to a New Branch…'), action: 'moveToNewBranch' } },
+        { text: t('Push the new branch.'), button: { label: t('Push…'), action: 'push' } },
+        { text: t('Create a pull request: the page opens in the browser on the server of this repository.'), button: { label: t('Create Pull Request'), action: 'createPullRequest' } },
+      ],
+      tips: [t('Next time start with **New Branch** before the first commit: then there is nothing to move.')],
+    },
+    {
+      id: 'worktrees',
+      group: 'more',
+      title: t('Two branches at once: worktrees'),
+      lead: t('A worktree is one more folder of the same repository with another branch in it. An urgent fix or a look at a colleague\'s branch no longer interrupts your work: no stash, no switching back and forth.'),
+      steps: [
+        { text: t('Add a folder for a branch (an existing one or a new one). It appears next to the repository and opens in a new window.'), button: { label: t('Worktrees…'), action: 'worktrees' } },
+        { text: t('Work there as usual: commit, push, update. Both folders share one history, so nothing is downloaded twice.') },
+        { text: t('Done? Remove the folder from the same list. The branch and its commits stay.') },
+      ],
+      tips: [t('A branch can be open in one folder at a time. If checkout says the branch is used by a worktree, it is open in another folder.')],
+    },
+    {
+      id: 'servers',
+      group: 'more',
+      title: t('Azure DevOps, GitHub, GitLab: several servers in one project'),
+      lead: t('Every repository remembers its own server. The root may live in Azure DevOps and a nested repository on GitHub: MegaGit works out the server of each one from its address, so "Open on Server", links to lines and "Create Pull Request" always lead to the right place.'),
+      steps: [
+        { text: t('See or change the address of a repository.'), button: { label: t('Servers (Remotes)…'), action: 'remotes' } },
+        { text: t('**Right-click a commit or a branch in the Log** to open it on its server or to copy a link for a colleague.'), button: logView },
+        { text: t('**Sign-in is separate for every server.** Azure DevOps and GitHub each ask once and remember it (Git Credential Manager). If a password is asked, paste a Personal Access Token of that server.') },
+        { text: t('**Your company runs its own server** under its own address? Tell MegaGit which product it is in the setting `megagit.servers`, for example `{ "git.company.com": "gitlab" }`. Azure DevOps Server is recognized by itself.') },
+      ],
+      tips: [
+        t('In commit messages `#123` becomes a link: to a work item in Azure DevOps, to an issue or pull request on GitHub and GitLab.'),
+        t('Azure DevOps accepts only RSA keys for SSH. If your key is of another type, use the HTTPS address.'),
+      ],
+    },
+    {
       id: 'detached',
       group: 'trouble',
       title: t('It says "detached HEAD"'),
@@ -362,6 +402,7 @@ export function guideTopics(): GuideTopic[] {
         { text: t('**HTTPS address (https://…):** install Git Credential Manager (included in Git for Windows). The first push opens a browser sign-in and remembers it.') },
         { text: t('**Asked for a password in the editor:** paste a Personal Access Token (create it in the server\'s account settings), not your account password.') },
         { text: t('**SSH address (git@…):** add your public SSH key in the server\'s account settings.') },
+        { text: t('**Azure DevOps:** the token is created under User settings → Personal access tokens with the scope "Code: Read & write". The user name can be anything. A token is valid for one organization and expires — when access suddenly stops, create a new one.') },
         { text: t('Check the address of the server.'), button: { label: t('Servers (Remotes)…'), action: 'remotes' } },
       ],
     },

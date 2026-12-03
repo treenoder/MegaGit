@@ -5,7 +5,7 @@ import * as path from 'path';
 import { App } from '../src/core/app';
 import { Git } from '../src/core/git/exec';
 import { Repo } from '../src/core/git/repo';
-import { DialogResult, DialogSpec, DiffRequest, Host, NotifyAction, PickItem } from '../src/core/host';
+import { DialogResult, DialogSpec, DiffRequest, Host, NotifyAction, PickItem, TodoItem, TodoStep } from '../src/core/host';
 
 export const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'megagit-test-'));
 const globalConfig = path.join(tmpRoot, 'gitconfig');
@@ -59,6 +59,8 @@ export class MockHost implements Host {
   /** Answers for pick(): functions choosing from items, consumed in order. */
   picks: ((items: PickItem<unknown>[]) => unknown)[] = [];
   inputs: string[] = [];
+  /** Edits the list of an interactive rebase (items come newest first). */
+  todo?: (items: TodoItem[]) => TodoStep[];
   settings: Record<string, unknown> = { guidance: 'full', updateMethod: 'merge', untrackedFiles: 'all' };
   state = new Map<string, unknown>();
   diffs: DiffRequest[] = [];
@@ -76,7 +78,8 @@ export class MockHost implements Host {
     if (answer === false) return undefined;
     const values: Record<string, string | boolean> = {};
     for (const f of spec.fields ?? []) values[f.id] = f.value;
-    return { values: { ...values, ...answer }, checked: spec.list?.items.filter(i => i.checked).map(i => i.id) ?? [] };
+    const todo = spec.todo ? this.todo?.(spec.todo.items) ?? spec.todo.items.map(i => ({ id: i.id, action: 'pick' as const })) : undefined;
+    return { values: { ...values, ...answer }, checked: spec.list?.items.filter(i => i.checked).map(i => i.id) ?? [], todo };
   }
   async pick<T>(items: PickItem<T>[]): Promise<T | undefined> {
     const fn = this.picks.shift();
@@ -96,7 +99,18 @@ export class MockHost implements Host {
   }
   openFile(): void {}
   openMerge(): void {}
-  copy(): void {}
+  copied: string[] = [];
+  opened: string[] = [];
+  copy(text: string): void {
+    this.copied.push(text);
+  }
+  openExternal(url: string): void {
+    this.opened.push(url);
+  }
+  folders: string[] = [];
+  openFolder(abs: string): void {
+    this.folders.push(abs);
+  }
   showLog(): void {}
   showCommitView(): void {}
   showGuide(): void {}

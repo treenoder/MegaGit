@@ -7,6 +7,8 @@ import { PickItem } from './host';
 import { t, tn } from './i18n';
 import { headName } from './ops/branch';
 import { opInfo } from './ops/catalog';
+import { requestName, webRepo } from './ops/web';
+import { WebRepo } from './weblinks';
 import { stateName } from './ops/misc';
 
 type Choice =
@@ -146,7 +148,7 @@ export interface MenuEntry {
 }
 
 /** Actions available for a branch or tag; shared by the popup and the Log's context menu. */
-export function refMenu(repo: Repo, ref: Ref): MenuEntry[] {
+export function refMenu(repo: Repo, ref: Ref, server?: WebRepo): MenuEntry[] {
   const cur = headName(repo);
   const items: MenuEntry[] = [];
   if (ref.kind === 'tag') {
@@ -176,13 +178,21 @@ export function refMenu(repo: Repo, ref: Ref): MenuEntry[] {
     );
   }
   items.push({ id: 'showLog', label: t('Show in Log'), icon: 'history', separatorBefore: !ref.current });
+  if (!ref.current) items.push({ id: 'addWorktree', label: t('Open in Its Own Folder (Worktree)…'), icon: 'folder-opened', separatorBefore: true });
+  // Pages on the server of THIS repository (it may differ from the other repositories of the workspace).
+  if (server && (ref.kind === 'remote' || (ref.upstream && !ref.gone))) {
+    items.push(
+      { id: 'openOnServer', label: t('Open on {0}', server.name), icon: 'link-external', separatorBefore: true },
+      { id: 'createPullRequest', label: t('Create {0}…', requestName(server)), icon: 'git-pull-request-create' },
+    );
+  }
   if (ref.kind === 'head') items.push({ id: 'renameBranch', label: t('Rename…'), icon: 'edit', op: 'renameBranch', separatorBefore: true });
   if (!ref.current) items.push({ id: 'deleteBranch', label: ref.kind === 'remote' ? t('Delete on Server…') : t('Delete…'), icon: 'trash', op: 'deleteBranch', danger: true, separatorBefore: ref.kind !== 'head' });
   return items;
 }
 
 async function showRefMenu(app: App, repo: Repo, ref: Ref): Promise<void> {
-  const entries = refMenu(repo, ref);
+  const entries = refMenu(repo, ref, await webRepo(app, repo).catch(() => undefined));
   const items: PickItem<string>[] = [];
   for (const e of entries) {
     if (e.separatorBefore) items.push({ label: '', separator: true });

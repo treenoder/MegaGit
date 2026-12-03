@@ -16,6 +16,7 @@ export interface CommitRequest {
 const stagedFiles = (r: Repo) => r.status?.files.filter(f => f.kind === 'tracked' && f.x !== '.') ?? [];
 
 export function rememberMessage(app: App, message: string): void {
+  if (app.sandbox) return; // practice commits of the tutorial are not worth remembering
   const prev = app.host.getState<string[]>('messages', []);
   app.host.setState('messages', [message, ...prev.filter(m => m !== message)].slice(0, 25));
 }

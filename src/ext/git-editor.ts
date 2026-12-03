@@ -10,6 +10,8 @@ interface Plan {
   /** Move these commits (full hashes, oldest first) right after `after`. */
   move?: { after: string; hashes: string[] };
   message?: string;
+  /** The whole todo list, written as is (interactive rebase prepared in MegaGit). */
+  todo?: string;
 }
 
 function main(): void {
@@ -19,6 +21,10 @@ function main(): void {
   const plan = JSON.parse(readFileSync(planPath, 'utf8')) as Plan;
   if (basename(file) !== 'git-rebase-todo') {
     if (plan.message !== undefined) writeFileSync(file, plan.message.replace(/\s*$/, '\n'));
+    return;
+  }
+  if (plan.todo !== undefined) {
+    writeFileSync(file, plan.todo);
     return;
   }
   let lines = readFileSync(file, 'utf8').split('\n');

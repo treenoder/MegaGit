@@ -1,17 +1,20 @@
 // MegaGit — entry point of the VS Code extension. Everything Git-related lives in src/core; this file wires it to the IDE.
+import { mkdirSync } from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { runAction } from '../core/actions';
+import { AutoFetch } from '../core/autofetch';
 import { App } from '../core/app';
 import { repoSummary, showBranches } from '../core/branches';
 import { Git } from '../core/git/exec';
 import { Repo } from '../core/git/repo';
 import { setLang, t, tn } from '../core/i18n';
 import { hooks, initRepo, stateName } from '../core/ops/misc';
+import { Tutorial } from '../core/tutorial/engine';
 import { debounce } from '../core/util';
 import { startAskpass } from './askpass';
 import { registerBlame } from './blame';
-import { registerContent } from './content';
+import { SCHEME as CONTENT_SCHEME, registerContent } from './content';
 import { VsHost } from './host';
 import { Views } from './webviews';
 
@@ -25,7 +28,10 @@ function gitPath(): string {
 }
 
 /** Actions exposed as commands: megagit.<id>. */
-const ACTION_COMMANDS = ['update', 'push', 'forcePush', 'fetch', 'newBranch', 'stash', 'unstash', 'undoCommit', 'recover', 'remotes', 'identity', 'continue', 'abort', 'newTag'];
+/** Removes the tutorial sandbox when the window closes. */
+let closeTutorial: (() => void) | undefined;
+
+const ACTION_COMMANDS = ['interactiveRebase', 'worktrees', 'update', 'push', 'forcePush', 'fetch', 'newBranch', 'stash', 'unstash', 'undoCommit', 'recover', 'remotes', 'identity', 'continue', 'abort', 'newTag'];
 
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   setLang(config().get<string>('language') ?? 'en');
@@ -49,10 +55,19 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   app.isActive = () => views.anyVisible();
   registerContent(ctx, app);
   registerBlame(ctx, app);
+  // Background fetch: checked once a minute, runs only while this window is in use.
+  const autoFetch = new AutoFetch(app, { minutes: () => config().get<number>('autoFetch') ?? 0, focused: () => vscode.window.state.focused });
+  const autoFetchTimer = setInterval(() => void autoFetch.tick().catch(() => undefined), 60_000);
+  ctx.subscriptions.push({ dispose: () => clearInterval(autoFetchTimer) });
 
   // ------------------------------------------------------------------ repositories
-  const folders = () => (vscode.workspace.workspaceFolders ?? []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath);
-  const discover = () => app.repos.discover(folders(), config().get<number>('scanDepth') ?? 3, config().get<string[]>('ignoredRepositories') ?? []);
+  // While a tutorial lesson is open, MegaGit shows its sandbox project instead of the workspace.
+  let tutorial: Tutorial | undefined;
+  const folders = () => tutorial?.folders() ?? (vscode.workspace.workspaceFolders ?? []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath);
+  const discover = () =>
+    tutorial?.active
+      ? app.repos.discover(folders(), 3, [], false)
+      : app.repos.discover(folders(), config().get<number>('scanDepth') ?? 3, config().get<string[]>('ignoredRepositories') ?? []);
   const rediscover = debounce(() => void discover(), 800);
   hooks.rediscover = discover;
 
@@ -75,6 +90,58 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
   };
   ctx.subscriptions.push({ dispose: () => gitWatchers.forEach(d => d.dispose()) }, { dispose: () => app.repos.dispose() });
+
+  // ------------------------------------------------------------------ tutorial
+  const inside = (root: string, uri: vscode.Uri | undefined): boolean => {
+    if (!uri) return false;
+    let file = uri.scheme === 'file' ? uri.fsPath : '';
+    if (uri.scheme === CONTENT_SCHEME) {
+      try {
+        file = (JSON.parse(uri.query) as { repo?: string }).repo ?? '';
+      } catch {
+        /* not ours */
+      }
+    }
+    const rel = file ? path.relative(root, file) : '..';
+    return !rel.startsWith('..') && !path.isAbsolute(rel);
+  };
+  /** Before sandbox files are rebuilt or removed: nothing may keep showing (or ask to save) them. */
+  const releaseSandbox = async (root: string) => {
+    for (const doc of vscode.workspace.textDocuments) if (doc.isDirty && inside(root, doc.uri)) await doc.save();
+    const tabs = vscode.window.tabGroups.all
+      .flatMap(g => g.tabs)
+      .filter(tab => {
+        const input = tab.input as { uri?: vscode.Uri; original?: vscode.Uri; modified?: vscode.Uri; result?: vscode.Uri } | undefined;
+        return inside(root, input?.uri) || inside(root, input?.original) || inside(root, input?.modified) || inside(root, input?.result);
+      });
+    if (tabs.length) await vscode.window.tabGroups.close(tabs, true);
+  };
+  tutorial = new Tutorial({ app, base: path.join(ctx.globalStorageUri.fsPath, 'tutorial'), rediscover: discover, release: releaseSandbox });
+  views.attachTutorial(tutorial);
+  closeTutorial = () => tutorial?.dispose();
+  // The sandbox lives outside the workspace, so it needs a watcher of its own.
+  let sandboxWatcher: vscode.Disposable[] = [];
+  const tutorialItem = vscode.window.createStatusBarItem('megagit.tutorial', vscode.StatusBarAlignment.Left, 10001);
+  tutorialItem.command = 'megagit.tutorial';
+  const tutorialMode = (on: boolean) => {
+    sandboxWatcher.forEach(d => d.dispose());
+    sandboxWatcher = [];
+    void vscode.commands.executeCommand('setContext', 'megagit.tutorial', on);
+    if (!on || !tutorial) return tutorialItem.hide();
+    try {
+      mkdirSync(tutorial.root, { recursive: true });
+      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(tutorial.root), '**'));
+      sandboxWatcher = [w, w.onDidChange(onFs), w.onDidCreate(onFs), w.onDidDelete(onFs)];
+    } catch (e) {
+      console.error('MegaGit: the tutorial sandbox is not watched', e); // the tutorial polls as well
+    }
+    tutorialItem.name = t('MegaGit: Tutorial');
+    tutorialItem.text = '$(mortar-board) ' + t('Tutorial sandbox');
+    tutorialItem.tooltip = tooltip(t('click to return to the tutorial'), t('MegaGit is showing the practice project. Your own repositories are hidden and untouched until you exit the tutorial.'));
+    tutorialItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+    tutorialItem.show();
+  };
+  ctx.subscriptions.push(tutorialItem, { dispose: tutorial.onMode.on(tutorialMode) }, { dispose: () => sandboxWatcher.forEach(d => d.dispose()) });
 
   // ------------------------------------------------------------------ status bar
   // Three neighbours on the left, each a shortcut:
@@ -192,7 +259,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     const abs = uri?.scheme === 'file' ? uri.fsPath : host.activeFile();
     const repo = abs ? app.repos.forPath(abs) : undefined;
     if (!abs || !repo) {
-      host.notify('warn', abs ? t('This file is not inside a Git repository.') : t('Open a file in the editor first.'));
+      if (abs && app.sandbox) host.notify('warn', t('The tutorial is open, so MegaGit works only with the practice project. Exit the tutorial to use this on your own files.'));
+      else host.notify('warn', abs ? t('This file is not inside a Git repository.') : t('Open a file in the editor first.'));
       return undefined;
     }
     return { repo, abs, rel: repo.rel(abs) ?? '' };
@@ -200,10 +268,14 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
 
   for (const id of ACTION_COMMANDS) cmd('megagit.' + id, (repo?: number) => runAction(app, id, { repo: typeof repo === 'number' ? repo : undefined }));
   cmd('megagit.showCommit', () => views.showCommit());
-  cmd('megagit.showLog', () => views.showLog());
+  cmd('megagit.showLog', () => host.showLog());
   cmd('megagit.findCommit', () => views.showLog(undefined, undefined, true));
   cmd('megagit.branches', (repo?: number) => showBranches(app, typeof repo === 'number' ? app.repos.get(repo) : app.multi ? undefined : currentRepo()));
   cmd('megagit.guide', (topic?: string) => views.showGuide(typeof topic === 'string' ? topic : undefined));
+  cmd('megagit.tutorial', (lesson?: string) => views.showTutorial(typeof lesson === 'string' ? lesson : undefined));
+  cmd('megagit.tutorialExit', () => tutorial?.exit());
+  // Diagnostics (not shown in the palette): what the tutorial page would ask for.
+  cmd('megagit.debugTutorial', (method: string, params?: Record<string, unknown>) => tutorial?.handle(method, params ?? {}));
   cmd('megagit.refresh', () => app.repos.refreshAll());
   cmd('megagit.rescan', async () => {
     await discover();
@@ -214,6 +286,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   cmd('megagit.debugState', () => ({
     repos: app.repos.repos.map(r => ({ name: r.name, kind: r.info.kind, head: r.status?.head, files: r.status?.files.length, refs: r.refs.length })),
     served: views.served,
+    tutorial: tutorial?.state(),
+    sandbox: tutorial?.active ? tutorial.root : undefined,
     visible: views.anyVisible(),
     status: status.text,
     statusSync: syncItem.text + ' → ' + String(syncItem.command),
@@ -251,6 +325,45 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     return runAction(app, 'rollback', { repo: f.repo.id, files });
   });
 
+  cmd('megagit.lineHistory', () => {
+    const ed = vscode.window.activeTextEditor;
+    const f = ed?.document.uri.scheme === 'file' ? fileOf(ed.document.uri) : undefined;
+    if (!ed || !f?.rel) {
+      if (!ed) host.notify('info', t('Open a file and select the lines whose history you want to see.'));
+      return;
+    }
+    const sel = ed.selection;
+    const last = !sel.isEmpty && sel.end.character === 0 && sel.end.line > sel.start.line ? sel.end.line - 1 : sel.end.line;
+    return runAction(app, 'history', { repo: f.repo.id, path: f.abs, lines: [sel.start.line + 1, last + 1] });
+  });
+  cmd('megagit.compareWithBranch', (uri?: vscode.Uri) => {
+    const f = fileOf(uri);
+    if (f?.rel) return runAction(app, 'compareFileWith', { repo: f.repo.id, path: f.abs });
+  });
+  cmd('megagit.fileFromBranch', (uri?: vscode.Uri) => {
+    const f = fileOf(uri);
+    if (f?.rel) return runAction(app, 'fileFromRevision', { repo: f.repo.id, path: f.abs });
+  });
+  // Pages on the server of the file's own repository (the workspace may mix Azure DevOps, GitHub…).
+  const onServer = (action: 'openOnServer' | 'copyServerLink') => (uri?: vscode.Uri) => {
+    const f = fileOf(uri);
+    if (!f) return;
+    const ed = vscode.window.activeTextEditor;
+    let lines: [number, number] | undefined;
+    if (ed && ed.document.uri.scheme === 'file' && ed.document.uri.fsPath === f.abs) {
+      const sel = ed.selection;
+      // A selection that ends at the start of a line does not include that line.
+      const last = !sel.isEmpty && sel.end.character === 0 && sel.end.line > sel.start.line ? sel.end.line - 1 : sel.end.line;
+      if (!sel.isEmpty || action === 'copyServerLink') lines = [sel.start.line + 1, last + 1];
+    }
+    if (!f.rel) return runAction(app, action, { repo: f.repo.id });
+    return runAction(app, action, { repo: f.repo.id, path: f.abs, lines });
+  };
+  cmd('megagit.openOnServer', onServer('openOnServer'));
+  cmd('megagit.copyServerLink', onServer('copyServerLink'));
+  cmd('megagit.createPullRequest', (repo?: number) => runAction(app, 'createPullRequest', { repo: typeof repo === 'number' ? repo : currentRepo()?.id }));
+  cmd('megagit.moveToNewBranch', (repo?: number) => runAction(app, 'moveToNewBranch', { repo: typeof repo === 'number' ? repo : undefined }));
+
   // ------------------------------------------------------------------ start
   void (async () => {
     const version = await git.version();
@@ -266,5 +379,6 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
 }
 
 export function deactivate(): void {
-  /* subscriptions are disposed by VS Code */
+  // Subscriptions are disposed by VS Code; the practice project of the tutorial must not outlive the window.
+  closeTutorial?.();
 }

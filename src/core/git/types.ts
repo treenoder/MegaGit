@@ -108,6 +108,10 @@ export interface LogFilter {
   path?: string;
   /** Repositories to include (ids); empty = all. */
   repos?: number[];
+  /** Only commits that added or removed this text in the files. */
+  code?: string;
+  /** With `path`: history of these lines only (1-based, inclusive, as in the last commit). */
+  lines?: [number, number];
 }
 
 export interface ReflogEntry {

@@ -1,5 +1,5 @@
 // Preview dialog: explains an operation, shows before/after, collects options, and confirms.
-import { DialogResult, DialogSpec, Fact, Field, Variant } from '../core/host';
+import { DialogResult, DialogSpec, Fact, Field, TodoAction, TodoItem, Variant } from '../core/host';
 import { t } from '../core/i18n';
 import { renderDiagram } from './diagram';
 import { clear, dangerBadge, h, icon, rich } from './ui';
@@ -41,6 +41,18 @@ export function mountDialog(root: HTMLElement, spec: DialogSpec, done: (res: Dia
   const checked = new Set((spec.list?.items ?? []).filter(i => i.checked && !i.disabled).map(i => i.id));
   const errors = new Map<string, string>();
   let finished = false;
+  // Interactive rebase: the commits with what to do with each of them, in the order shown (newest first).
+  const todo: { item: TodoItem; action: TodoAction; message: string }[] = (spec.todo?.items ?? []).map(item => ({ item, action: 'pick', message: item.message }));
+  const todoError = h('div', { class: 'field-error', role: 'alert' });
+  const todoProblem = (): string | undefined => {
+    if (!spec.todo) return undefined;
+    const kept = todo.filter(r => r.action !== 'drop');
+    if (!kept.length) return t('Every commit is marked for removal. Keep at least one.');
+    const oldest = kept[kept.length - 1];
+    if (oldest.action === 'squash' || oldest.action === 'fixup') return t('The lowest commit that stays has nothing below it to be joined with. Choose "Keep" for it or move it up.');
+    if (todo.some(r => r.action === 'reword' && !r.message.trim())) return t('A commit message cannot be empty.');
+    return undefined;
+  };
 
   const variant = (): Variant => (spec.variants ? spec.variants.cases[String(values[spec.variants.field])] ?? {} : {});
   const danger = () => variant().danger ?? spec.danger;
@@ -56,7 +68,8 @@ export function mountDialog(root: HTMLElement, spec: DialogSpec, done: (res: Dia
     if (ok && (errors.size || confirmBtn.disabled)) return;
     finished = true;
     document.removeEventListener('keydown', onKey, true);
-    done(ok ? { values: { ...values }, checked: [...checked], dontShowAgain: dontShow.checked } : undefined);
+    const steps = spec.todo ? todo.map(r => ({ id: r.item.id, action: r.action, message: r.action === 'reword' ? r.message : undefined })) : undefined;
+    done(ok ? { values: { ...values }, checked: [...checked], todo: steps, dontShowAgain: dontShow.checked } : undefined);
   };
 
   const validate = () => {
@@ -74,7 +87,9 @@ export function mountDialog(root: HTMLElement, spec: DialogSpec, done: (res: Dia
       if (box) box.textContent = touched ? errors.get(f.id) ?? '' : '';
     }
     const listEmpty = !!spec.list && checked.size === 0;
-    confirmBtn.disabled = errors.size > 0 || listEmpty;
+    const problem = todoProblem();
+    todoError.textContent = problem ?? '';
+    confirmBtn.disabled = errors.size > 0 || listEmpty || !!problem;
   };
 
   const renderDynamic = () => {
@@ -164,6 +179,66 @@ export function mountDialog(root: HTMLElement, spec: DialogSpec, done: (res: Dia
     }
     sec.append(box);
     body.append(sec);
+  }
+
+  if (spec.todo) {
+    const box = h('div', { class: 'todo' });
+    const ACTIONS: [TodoAction, string][] = [
+      ['pick', t('Keep')],
+      ['reword', t('Edit message')],
+      ['squash', t('Squash into the one below')],
+      ['fixup', t('Squash, drop message')],
+      ['drop', t('Remove')],
+    ];
+    const render = (focus?: { row: number; sel: string }) => {
+      clear(box);
+      todo.forEach((r, i) => {
+        const move = (d: number) => {
+          const j = i + d;
+          if (j < 0 || j >= todo.length) return;
+          [todo[i], todo[j]] = [todo[j], todo[i]];
+          render({ row: j, sel: d < 0 ? '.todo-up' : '.todo-down' });
+          validate();
+        };
+        const sel = h('select', { class: 'todo-action', 'aria-label': t('What to do with this commit') }) as HTMLSelectElement;
+        for (const [value, label] of ACTIONS) sel.append(h('option', { value, selected: r.action === value }, label));
+        sel.addEventListener('change', () => {
+          r.action = sel.value as TodoAction;
+          render({ row: i, sel: r.action === 'reword' ? 'textarea' : '.todo-action' });
+          validate();
+        });
+        const row = h(
+          'div',
+          { class: 'todo-row todo-' + r.action, 'data-row': String(i) },
+          h('button', { class: 'todo-move todo-up', disabled: i === 0, 'aria-label': t('Move up'), 'data-tip': t('Move up: the commit becomes newer.'), onclick: () => move(-1) }, icon('arrow-up')),
+          h('button', { class: 'todo-move todo-down', disabled: i === todo.length - 1, 'aria-label': t('Move down'), 'data-tip': t('Move down: the commit becomes older.'), onclick: () => move(1) }, icon('arrow-down')),
+          sel,
+          h('div', { class: 'todo-main' }, h('span', { class: 'todo-subject' }, r.item.label), h('span', { class: 'todo-desc' }, r.item.desc ?? '', r.item.pushed ? h('span', { class: 'todo-pushed', 'data-tip': t('This commit is already on the server. Changing it needs a force push afterwards.') }, icon('cloud'), t('on server')) : null)),
+        );
+        row.addEventListener('keydown', e => {
+          if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+          e.preventDefault();
+          move(e.key === 'ArrowUp' ? -1 : 1);
+        });
+        box.append(row);
+        if (r.action === 'reword') {
+          const area = h('textarea', { class: 'todo-message', rows: Math.min(8, Math.max(2, r.message.split('\n').length)), spellcheck: true, 'aria-label': t('New commit message') }) as HTMLTextAreaElement;
+          area.value = r.message;
+          area.addEventListener('input', () => {
+            r.message = area.value;
+            validate();
+          });
+          row.append(area);
+        }
+      });
+      if (focus) {
+        const target = box.querySelector<HTMLElement>(`[data-row="${focus.row}"] ${focus.sel}`);
+        const usable = target && !(target as HTMLButtonElement).disabled ? target : box.querySelector<HTMLElement>(`[data-row="${focus.row}"] .todo-action`);
+        usable?.focus();
+      }
+    };
+    render();
+    body.append(h('div', { class: 'dlg-section' }, h('h3', null, spec.todo.title), box, todoError, h('small', { class: 'todo-hint' }, t('Tip: Alt+↑ / Alt+↓ move the commit the cursor is on.'))));
   }
 
   if (spec.fields?.length) {

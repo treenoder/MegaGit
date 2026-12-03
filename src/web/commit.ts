@@ -1,4 +1,5 @@
 // The Commit view: changed files with tick boxes, conflicts, stashes, commit message.
+import type { Hunk } from '../core/git/hunks';
 import { FileChange, Stash } from '../core/git/types';
 import { t, tn } from '../core/i18n';
 import type { CommitInit, RepoState } from '../core/views/commit';
@@ -9,7 +10,7 @@ type Group = 'conflict' | 'changes' | 'untracked';
 type Tick = 'on' | 'off' | 'partial';
 
 interface Row {
-  type: 'repo' | 'group' | 'dir' | 'file' | 'more' | 'stashes' | 'stash' | 'clean';
+  type: 'repo' | 'group' | 'dir' | 'file' | 'hunk' | 'hline' | 'more' | 'stashes' | 'stash' | 'clean';
   repo: RepoState;
   key: string;
   depth: number;
@@ -20,6 +21,9 @@ interface Row {
   dir?: string;
   stash?: Stash;
   count?: number;
+  /** Partial commit: a block of changes inside a file, or one of its lines. */
+  hunk?: Hunk;
+  sign?: '+' | '-' | '…';
 }
 
 const ROW = 24;
@@ -36,6 +40,8 @@ let anchor = -1;
 let list: VList;
 let banners: HTMLElement;
 let welcomeBox: HTMLElement;
+/** The tutorial is running: the repositories shown are its practice project. */
+let sandbox = false;
 let message: HTMLTextAreaElement;
 let amend: HTMLInputElement;
 let commitBtn: HTMLButtonElement;
@@ -47,6 +53,56 @@ const options = { noVerify: false, signoff: false };
 
 const multi = () => states.length > 1;
 const fileKey = (r: RepoState, f: FileChange) => `${r.info.id}|${f.path}`;
+
+// Partial commit: a modified file can be opened to tick separate blocks of its changes.
+/** Lines of a block shown before "…and N more". */
+const HUNK_LINES = 6;
+const openFiles = new Set<string>();
+const hunkCache = new Map<string, Hunk[]>();
+const canSplit = (f: FileChange) => f.kind === 'tracked' && !f.orig && (f.x === 'M' || f.y === 'M');
+
+async function loadHunks(repo: RepoState, f: FileChange): Promise<void> {
+  const key = fileKey(repo, f);
+  const hunks = await call<Hunk[]>('hunks', { repo: repo.info.id, path: f.path });
+  if (!openFiles.has(key)) return;
+  hunkCache.set(key, hunks);
+  refresh();
+}
+
+function toggleFileOpen(repo: RepoState, f: FileChange): void {
+  const key = fileKey(repo, f);
+  if (openFiles.delete(key)) {
+    hunkCache.delete(key);
+    refresh();
+  } else {
+    openFiles.add(key);
+    void loadHunks(repo, f);
+  }
+}
+
+async function toggleHunk(repo: RepoState, f: FileChange, hunk: Hunk): Promise<void> {
+  const key = fileKey(repo, f);
+  const before = { staged: hunk.staged, range: hunk.range };
+  hunk.staged = !hunk.staged; // the tick appears at once
+  refresh();
+  const hunks = await call<Hunk[]>('toggleHunk', { repo: repo.info.id, path: f.path, hunk: before });
+  if (openFiles.has(key)) hunkCache.set(key, hunks);
+  refresh();
+}
+
+function addHunks(out: Row[], repo: RepoState, f: FileChange, depth: number, group: Group): void {
+  const key = fileKey(repo, f);
+  if (!openFiles.has(key)) return;
+  const hunks = hunkCache.get(key) ?? [];
+  hunks.forEach((hunk, n) => {
+    out.push({ type: 'hunk', repo, key: `${key}#${n}`, depth: depth + 1, label: '', group, file: f, hunk });
+    const lines: ['+' | '-', string][] = [...hunk.removed.map(l => ['-', l] as ['-', string]), ...hunk.added.map(l => ['+', l] as ['+', string])];
+    const total = hunk.removedCount + hunk.addedCount;
+    const shown = total > HUNK_LINES + 1 ? lines.slice(0, HUNK_LINES) : lines;
+    shown.forEach(([sign, text], k) => out.push({ type: 'hline', repo, key: `${key}#${n}.${k}`, depth: depth + 2, label: text, group, file: f, hunk, sign }));
+    if (total > shown.length) out.push({ type: 'hline', repo, key: `${key}#${n}.more`, depth: depth + 2, label: tn(total - shown.length, '…and {n} more line|…and {n} more lines'), group, file: f, hunk, sign: '…' });
+  });
+}
 
 function tickOf(f: FileChange): Tick {
   if (f.kind !== 'tracked') return 'off';
@@ -114,6 +170,7 @@ function addTree(out: Row[], repo: RepoState, group: Group, files: FileChange[],
   }
   for (const f of leaves.sort((a, b) => a.path.localeCompare(b.path))) {
     out.push({ type: 'file', repo, key: fileKey(repo, f), depth, label: f.path.slice(base.length), group, file: f, dir: '' });
+    addHunks(out, repo, f, depth, group);
   }
 }
 
@@ -142,6 +199,7 @@ function buildRows(): void {
         for (const f of [...list0].sort((a, b) => a.path.localeCompare(b.path))) {
           const slash = f.path.lastIndexOf('/', f.path.length - 2);
           out.push({ type: 'file', repo, key: fileKey(repo, f), depth: 2, label: f.path.slice(slash + 1), group, file: f, dir: slash < 0 ? '' : f.path.slice(0, slash) });
+          addHunks(out, repo, f, 2, group);
         }
       }
     }
@@ -259,6 +317,7 @@ function repoMenu(anchorEl: HTMLElement, repo: RepoState): void {
     { label: t('Recover Earlier State…'), icon: 'history', op: 'recover', run: run('recover') },
     { separator: true },
     { label: t('Show Log'), icon: 'git-commit', run: () => action('showLog') },
+    { label: t('Worktrees…'), icon: 'folder-library', run: run('worktrees'), hint: t('Worktrees…') + '\n' + t('Extra folders of this repository, each with its own branch: work on two branches at once without stashing.') },
     { label: t('Servers (Remotes)…'), icon: 'cloud', run: run('remotes'), hint: t('Servers (Remotes)…') + '\n' + t('Addresses of the copies of this repository on a server (GitHub, GitLab…).') },
   ]);
 }
@@ -298,6 +357,20 @@ function checkbox(state: Tick, label: string, onchange: (on: boolean) => void): 
 
 function twist(row: Row): HTMLElement {
   const el = icon(collapsed.has(row.key) ? 'chevron-right' : 'chevron-down', 'twist');
+  return el;
+}
+
+/** The arrow of a modified file: opens its blocks of changes for a partial commit. */
+function fileTwist(repo: RepoState, f: FileChange): HTMLElement {
+  const open = openFiles.has(fileKey(repo, f));
+  const el = icon(open ? 'chevron-down' : 'chevron-right', 'twist twist-file');
+  el.dataset.tip = t('Commit a part of the file\nShows the changes of this file block by block, each with its own tick box.');
+  el.setAttribute('role', 'button');
+  el.addEventListener('click', e => {
+    e.stopPropagation();
+    toggleFileOpen(repo, f);
+  });
+  el.addEventListener('dblclick', e => e.stopPropagation());
   return el;
 }
 
@@ -359,9 +432,9 @@ function renderRow(i: number): HTMLElement {
       if (selected.has(row.key)) el.classList.add('sel');
       el.title = f.orig ? `${f.orig} → ${f.path}` : f.path;
       el.append(
-        h('span', { class: 'twist' }),
+        canSplit(f) ? fileTwist(repo, f) : h('span', { class: 'twist' }),
         f.kind === 'conflict' ? icon('warning', 'st-conflict') : checkbox(tickOf(f), f.path, on => toggle(repo, selected.has(row.key) && selected.size > 1 ? selectedFiles(repo) : [f], on)),
-        h('span', { class: 'st ' + statusClass(l), 'data-tip': statusTitle(l) + (tickOf(f) === 'partial' ? '\n' + t('Partly ticked: the file was edited again after it was ticked. Tick again to include the latest edits.') : '') }, l === '?' ? 'U' : l === '!' ? 'C' : l),
+        h('span', { class: 'st ' + statusClass(l), 'data-tip': statusTitle(l) + (tickOf(f) === 'partial' ? '\n' + t('Partly ticked: only a part of the changes in this file goes into the commit. Open the file with the arrow on the left to see which blocks are ticked.') : '') }, l === '?' ? 'U' : l === '!' ? 'C' : l),
         h('span', { class: 'f-name ' + statusClass(l) + (f.x === 'D' || f.y === 'D' ? ' gone' : '') }, row.label.replace(/\/$/, '')),
         h('span', { class: 'f-dir' }, row.dir ?? ''),
         h('span', { class: 'spacer' }),
@@ -374,6 +447,23 @@ function renderRow(i: number): HTMLElement {
       }
       break;
     }
+    case 'hunk': {
+      const hk = row.hunk!;
+      el.dataset.tip = t('A block of changes\nTick it to put only this part of the file into the commit. Click to see it in the diff.');
+      el.append(
+        h('span', { class: 'twist' }),
+        checkbox(hk.staged ? 'on' : 'off', t('Line {0}', hk.line), () => void toggleHunk(repo, row.file!, hk)),
+        h('span', { class: 'hk-title' }, t('Line {0}', hk.line)),
+        h('span', { class: 'hk-add' }, hk.addedCount ? '+' + hk.addedCount : ''),
+        h('span', { class: 'hk-del' }, hk.removedCount ? '−' + hk.removedCount : ''),
+      );
+      break;
+    }
+    case 'hline':
+      el.classList.add(row.sign === '+' ? 'hl-add' : row.sign === '-' ? 'hl-del' : 'hl-more');
+      el.title = row.sign === '…' ? '' : row.label;
+      el.append(h('span', { class: 'hl-sign' }, row.sign === '-' ? '−' : row.sign === '+' ? '+' : ''), h('span', { class: 'hl-text' }, row.label.replace(/\t/g, '  ') || ' '));
+      break;
     case 'clean':
       el.append(icon('pass', 'dim'), h('span', { class: 'dim' }, t('No changes — everything is committed')));
       break;
@@ -416,7 +506,8 @@ function activate(i: number, e: MouseEvent | KeyboardEvent, dbl = false): void {
     list.refresh();
     return;
   }
-  if (row.type === 'stashes') void toggleStashes(row.repo);
+  if (row.type === 'hunk' || row.type === 'hline') openDiff(row, dbl);
+  else if (row.type === 'stashes') void toggleStashes(row.repo);
   else if (row.type === 'stash') void action('stashShow', { repo: row.repo.info.id, index: row.stash!.index });
   else if (row.type === 'repo' || row.type === 'group' || row.type === 'dir') {
     if (collapsed.has(row.key)) collapsed.delete(row.key);
@@ -433,6 +524,22 @@ function activate(i: number, e: MouseEvent | KeyboardEvent, dbl = false): void {
 
 function renderBanners(): void {
   clear(banners);
+  if (sandbox) {
+    banners.append(
+      h(
+        'div',
+        { class: 'banner tut' },
+        h('div', { class: 'banner-title' }, icon('mortar-board'), h('b', null, t('Tutorial sandbox'))),
+        h('div', { class: 'banner-text' }, t('This is the practice project of the tutorial. Your own repositories are hidden and untouched until you exit.')),
+        h(
+          'div',
+          { class: 'banner-actions' },
+          button({ label: t('Back to Tutorial'), icon: 'mortar-board', cls: 'primary', onclick: () => call('command', { id: 'megagit.tutorial' }) }),
+          button({ label: t('Exit Tutorial'), icon: 'sign-out', tip: t('Exit the tutorial\nDeletes the practice project and shows your own repositories again. Your progress is kept.'), onclick: () => call('command', { id: 'megagit.tutorialExit' }) }),
+        ),
+      ),
+    );
+  }
   for (const repo of states) {
     const st = repo.status;
     if (!st || st.state === 'none') continue;
@@ -550,6 +657,7 @@ function renderWelcome(show: boolean): void {
       h('button', { class: 'level', onclick: choose('risky') }, h('b', null, t('I know the basics')), h('small', null, t('Show previews only for operations that rewrite history or can lose work.'))),
       h('button', { class: 'level', onclick: choose('minimal') }, h('b', null, t('I am experienced')), h('small', null, t('Ask only before destructive operations. No hints.'))),
     ),
+    h('button', { class: 'btn link', onclick: () => call('command', { id: 'megagit.tutorial' }) }, icon('mortar-board'), t('Take the interactive tutorial: learn Git by doing, in a safe sandbox')),
     h('button', { class: 'btn link', onclick: () => action('guide') }, icon('book'), t('Open the guide: "I want to…" recipes')),
   );
 }
@@ -561,6 +669,7 @@ function applyInit(init: CommitInit): void {
   setOps(init.ops, init.showTips);
   document.body.classList.toggle('multi', multi());
   document.body.classList.toggle('no-repo', !states.length);
+  sandbox = init.tutorial;
   renderWelcome(init.welcome && states.length > 0);
   refresh();
   renderEmpty();
@@ -575,9 +684,15 @@ function renderEmpty(): void {
     icon('repo', 'big'),
     h('h3', null, t('No Git repository here yet')),
     h('p', null, t('A repository is a folder whose history Git remembers. Create one to start saving versions of your work.')),
-    h('div', { class: 'empty-actions' }, button({ icon: 'add', label: t('Create Repository'), cls: 'primary', onclick: () => call('command', { id: 'megagit.init' }) }), button({ icon: 'cloud-download', label: t('Clone from Server'), onclick: () => call('command', { id: 'git.clone' }) })),
-    h('button', { class: 'btn link', onclick: () => action('guide') }, icon('book'), t('Open the Guide')),
+    h(
+      'div',
+      { class: 'empty-actions' },
+      button({ icon: 'add', label: t('Create Repository'), cls: 'primary', onclick: () => call('command', { id: 'megagit.init' }) }),
+      sandbox ? null : button({ icon: 'cloud-download', label: t('Clone from Server'), onclick: () => call('command', { id: 'git.clone' }) }),
+    ),
   );
+  if (!sandbox) emptyBox.append(h('button', { class: 'btn link', onclick: () => call('command', { id: 'megagit.tutorial' }) }, icon('mortar-board'), t('New to Git? Take the interactive tutorial')));
+  emptyBox.append(h('button', { class: 'btn link', onclick: () => action('guide') }, icon('book'), t('Open the Guide')));
 }
 
 export function mountCommit(root: HTMLElement): void {
@@ -642,6 +757,10 @@ export function mountCommit(root: HTMLElement): void {
     else if (e.key === 'Enter' && row) {
       if (row.type === 'file') openDiff(row, true);
       else activate(focus, e);
+    } else if (e.key === ' ' && row?.type === 'hunk') {
+      void toggleHunk(row.repo, row.file!, row.hunk!);
+    } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && row?.type === 'file' && canSplit(row.file!)) {
+      if ((e.key === 'ArrowRight') !== openFiles.has(row.key)) toggleFileOpen(row.repo, row.file!);
     } else if (e.key === ' ' && row) {
       const files = row.type === 'file' ? (selected.size > 1 && selected.has(row.key) ? selectedFiles(row.repo) : [row.file!]) : row.files ?? [];
       if (files.length) void toggle(row.repo, files, tickOfMany(files.filter(f => f.kind !== 'conflict')) !== 'on');
@@ -726,6 +845,17 @@ export function mountCommit(root: HTMLElement): void {
     // Drop selections of files that no longer exist.
     const alive = new Set(states.flatMap(r => (r.status?.files ?? []).map(f => fileKey(r, f))));
     for (const k of [...selected]) if (!alive.has(k)) selected.delete(k);
+    for (const f of s.status?.files ?? []) {
+      const k = fileKey(s, f);
+      if (!openFiles.has(k)) continue;
+      if (canSplit(f)) void loadHunks(s, f);
+      else openFiles.delete(k);
+    }
+    for (const k of [...openFiles]) {
+      if (alive.has(k)) continue;
+      openFiles.delete(k);
+      hunkCache.delete(k);
+    }
     refresh();
   });
   on<string>('message', m => {

@@ -3,6 +3,7 @@ import { setLang } from '../core/i18n';
 import { mountCommit } from './commit';
 import { mountDialogHost, mountGuide } from './guide';
 import { mountLog } from './log';
+import { mountTutorial } from './tutorial';
 
 setLang(document.body.dataset.lang ?? 'en');
 const root = document.getElementById('app')!;
@@ -18,5 +19,8 @@ switch (document.body.dataset.view) {
     break;
   case 'dialog':
     mountDialogHost(root);
+    break;
+  case 'tutorial':
+    mountTutorial(root);
     break;
 }

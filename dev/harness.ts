@@ -8,6 +8,7 @@
 import { execFile } from 'child_process';
 import { promises as fs, readFileSync } from 'fs';
 import * as http from 'http';
+import * as os from 'os';
 import * as path from 'path';
 import { runAction } from '../src/core/actions';
 import { App } from '../src/core/app';
@@ -17,6 +18,7 @@ import { LogFilter } from '../src/core/git/types';
 import { DialogResult, DialogSpec, DiffRequest, Host, NotifyAction, PickItem, RevSide } from '../src/core/host';
 import { setLang } from '../src/core/i18n';
 import { hooks, initRepo } from '../src/core/ops/misc';
+import { Tutorial } from '../src/core/tutorial/engine';
 import { CommitBackend } from '../src/core/views/commit';
 import { DialogService } from '../src/core/views/dialogs';
 import { LogBackend } from '../src/core/views/log';
@@ -152,6 +154,12 @@ class HarnessHost implements Host {
   copy(text: string): void {
     post('shell', 'toast', { id: ++askSeq, kind: 'info', text: 'Copied to clipboard: ' + text.slice(0, 200), actions: [] });
   }
+  openExternal(url: string): void {
+    post('shell', 'toast', { id: ++askSeq, kind: 'info', text: 'Open in browser: ' + url, actions: [] });
+  }
+  openFolder(abs: string): void {
+    post('shell', 'toast', { id: ++askSeq, kind: 'info', text: 'Open folder in a new window: ' + abs, actions: [] });
+  }
   showLog(filter?: LogFilter, select?: { repo: number; hash: string }): void {
     if (filter || select) logBackend.setFilter(filter ?? {}, select);
     post('shell', 'focus', { view: 'log' });
@@ -204,7 +212,14 @@ const app = new App(git, host);
 app.tools.editor = path.join(dist, 'git-editor.js');
 const logBackend = new LogBackend(app, (e, d) => post('log', e, d));
 const commitBackend = new CommitBackend(app, (e, d) => post('commit', e, d));
-hooks.rediscover = () => app.repos.discover([workspace], 4);
+// The tutorial replaces the workspace with its sandbox project while a lesson is open.
+const tutorial: Tutorial = new Tutorial({ app, base: path.join(os.tmpdir(), 'megagit-harness-tutorial'), rediscover: () => discover() });
+const discover = () => (tutorial.active ? app.repos.discover(tutorial.folders() ?? [], 3, [], false) : app.repos.discover([workspace], 4));
+tutorial.onState.on(s => post('tutorial', 'state', s));
+tutorial.onMode.on(on => post('shell', 'tutorialMode', { on }));
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => (tutorial.dispose(), process.exit(0)));
+process.on('exit', () => tutorial.dispose());
+hooks.rediscover = discover;
 app.repos.onStatus.on(() => post('shell', 'status', statusText()));
 
 function statusText(): string {
@@ -223,7 +238,17 @@ async function command(id: string, args: unknown[] = []): Promise<void> {
     case 'megagit.showLog':
       return host.showLog();
     case 'megagit.init':
-      return initRepo(app, workspace);
+      return initRepo(app, tutorial.project ?? workspace);
+    case 'megagit.tutorial':
+      if (typeof args[0] === 'string') {
+        tutorial.openLesson = args[0];
+        post('tutorial', 'open', args[0]);
+      }
+      return post('shell', 'tutorialTab', {});
+    case 'megagit.tutorialExit':
+      return tutorial.exit();
+    case 'megagit.guide':
+      return host.showGuide(typeof args[0] === 'string' ? args[0] : undefined);
     default:
       host.notify('info', `Command: ${id}`);
   }
@@ -249,6 +274,7 @@ async function rpc(view: string, method: string, p: Record<string, unknown>): Pr
     if (method === 'action') return runAction(app, p.id as string, p.ctx as object);
   }
   if (view === 'dialog' && method === 'init') return host.dialogs.current();
+  if (view === 'tutorial') return tutorial.handle(method, p);
   if (view === 'shell') {
     if (method === 'answer') {
       const w = waiters.get(p.id as number);
@@ -256,7 +282,7 @@ async function rpc(view: string, method: string, p: Record<string, unknown>): Pr
       w?.(p.value);
     } else if (method === 'toastAction') {
       await toastActions.get(p.id as number)?.[p.index as number]?.run();
-    } else if (method === 'init') return { status: statusText(), workspace };
+    } else if (method === 'init') return { status: statusText(), workspace, tutorial: tutorial.active };
     else if (method === 'refresh') await app.repos.refreshAll();
   }
   return undefined;
@@ -311,7 +337,7 @@ function themeCss(theme: string): string {
 function viewPage(view: string, q: URLSearchParams): string {
   const theme = q.get('theme') ?? 'dark';
   const lang = q.get('lang') ?? 'en';
-  const bg = view === 'guide' || view === 'dialog' ? 'editor-background' : view === 'log' ? 'panel-background' : 'sideBar-background';
+  const bg = view === 'guide' || view === 'dialog' || view === 'tutorial' ? 'editor-background' : view === 'log' ? 'panel-background' : 'sideBar-background';
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MegaGit ${view}</title>
 <link rel="stylesheet" href="/dist/codicon.css"><style>${themeCss(theme)} body{background:var(--vscode-${bg}) !important}</style><link rel="stylesheet" href="/dist/web.css">
 </head><body class="vscode-${theme}" data-view="${view}" data-lang="${lang}"><div id="app"></div>
@@ -379,9 +405,9 @@ button.sec{background:var(--vscode-button-secondaryBackground);color:var(--vscod
 #prog{opacity:.85}
 </style></head><body>
 <div id="side"><div class="cap">MegaGit: Commit</div><iframe id="f-commit" src="/view/commit${qs}"></iframe></div>
-<div id="editor"><div id="tabs"></div><div id="content"><pre id="text"></pre><iframe id="f-guide" data-src="/view/guide${qs}"></iframe><iframe id="f-dialog" data-src="/view/dialog${qs}"></iframe></div></div>
+<div id="editor"><div id="tabs"></div><div id="content"><pre id="text"></pre><iframe id="f-guide" data-src="/view/guide${qs}"></iframe><iframe id="f-dialog" data-src="/view/dialog${qs}"></iframe><iframe id="f-tutorial" data-src="/view/tutorial${qs}"></iframe></div></div>
 <div id="panel"><div class="cap">MegaGit: Log</div><iframe id="f-log" src="/view/log${qs}"></iframe></div>
-<div id="status"><span id="st-branch"><i class="codicon codicon-git-branch"></i><b id="st-text"></b></span><span id="prog"></span><span style="margin-left:auto" id="st-refresh"><i class="codicon codicon-refresh"></i>refresh</span></div>
+<div id="status"><span id="st-branch"><i class="codicon codicon-git-branch"></i><b id="st-text"></b></span><span id="st-tutorial"><i class="codicon codicon-mortar-board"></i><span id="st-tut-text">Tutorial</span></span><span id="prog"></span><span style="margin-left:auto" id="st-refresh"><i class="codicon codicon-refresh"></i>refresh</span></div>
 <div id="toasts"></div><div id="quick"></div><div id="modal"></div>
 <script>
 var $=function(id){return document.getElementById(id)};
@@ -389,7 +415,7 @@ function rpc(method,params){return fetch('/rpc/shell',{method:'POST',body:JSON.s
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 var tabs=[{id:'text',title:'Welcome'}],cur='text';
 function drawTabs(){ $('tabs').innerHTML=tabs.map(function(t){return '<div class="tab'+(t.id===cur?' on':'')+'" data-id="'+t.id+'">'+esc(t.title)+'</div>'}).join('');
-  ['text','f-guide','f-dialog'].forEach(function(id){ $(id).classList.toggle('on',id===cur) }); }
+  ['text','f-guide','f-dialog','f-tutorial'].forEach(function(id){ $(id).classList.toggle('on',id===cur) }); }
 $('tabs').onclick=function(e){var t=e.target.closest('.tab'); if(t){cur=t.dataset.id; drawTabs();}};
 function openTab(id,title){ var t=tabs.find(function(x){return x.id===id}); if(!t){t={id:id,title:title};tabs.push(t)} else t.title=title; cur=id; var f=$(id); if(f.dataset&&f.dataset.src&&!f.src) f.src=f.dataset.src; drawTabs(); }
 function closeTab(id){ tabs=tabs.filter(function(x){return x.id!==id}); if(cur===id) cur=tabs[tabs.length-1].id; drawTabs(); }
@@ -399,6 +425,8 @@ var ev={};
 ev.status=function(s){ $('st-text').textContent=s };
 ev.editor=function(d){ var html=esc(d.text); if(d.diff) html=d.text.split('\\n').map(function(l){var c=l.slice(0,2)==='+ '?'a':l.slice(0,2)==='- '?'d':l.slice(0,3)==='==='?'h':''; return c?'<span class="'+c+'">'+esc(l)+'</span>':esc(l)+'\\n'}).join(''); $('text').innerHTML=html; openTab('text',d.title); };
 ev.guideTab=function(){ openTab('f-guide','MegaGit Guide') };
+ev.tutorialTab=function(){ openTab('f-tutorial','Git Tutorial') };
+ev.tutorialMode=function(d){ $('st-tut-text').textContent=d.on?'Tutorial sandbox':'Tutorial'; $('st-tutorial').style.color=d.on?'var(--vscode-editorWarning-foreground)':''; };
 ev.dialogTab=function(d){ openTab('f-dialog',d.title); $('f-dialog').focus(); };
 ev.dialogDone=function(){ closeTab('f-dialog') };
 ev.focus=function(d){ var f=$('f-'+d.view); f.parentElement.animate([{outline:'2px solid var(--vscode-focusBorder)',outlineOffset:'-2px'},{outline:'2px solid transparent',outlineOffset:'-2px'}],{duration:900}); f.focus(); };
@@ -428,7 +456,8 @@ function quick(d,isInput){ var q=$('quick'); q.style.display='block'; var sel=0,
   draw(); inp.focus(); if(isInput) inp.select(); }
 ev.pick=function(d){ quick(d,false) }; ev.input=function(d){ quick(d,true) };
 new EventSource('/events/shell').onmessage=function(e){ var m=JSON.parse(e.data); if(ev[m.name]) ev[m.name](m.data); };
-rpc('init').then(function(i){ ev.status(i.status) });
+rpc('init').then(function(i){ ev.status(i.status); ev.tutorialMode({on:i.tutorial}); if(i.tutorial||location.hash==='#tutorial') ev.tutorialTab(); });
+$('st-tutorial').onclick=function(){ ev.tutorialTab() };
 $('st-branch').onclick=function(){ fetch('/rpc/commit',{method:'POST',body:JSON.stringify({type:'req',id:0,method:'command',params:{id:'megagit.branches'}})}) };
 $('st-refresh').onclick=function(){ rpc('refresh') };
 </script></body></html>`;
@@ -479,7 +508,7 @@ const server = http.createServer((req, res) => {
     const args = [path.join(dist, '..', 'dev', 'fixture.mjs'), path.dirname(workspace)];
     if (url.searchParams.get('conflict')) args.push('--conflict');
     execFile(process.execPath, args, err => {
-      void app.repos.discover([workspace], 4).then(() => res.writeHead(200).end(err ? String(err) : 'ok'));
+      void discover().then(() => res.writeHead(200).end(err ? String(err) : 'ok'));
     });
   } else res.writeHead(404).end();
 });
@@ -487,6 +516,6 @@ const server = http.createServer((req, res) => {
 // Poll for changes made outside (the IDE uses file watchers instead).
 setInterval(() => void app.repos.refreshAll(), 4000).unref?.();
 
-void app.repos.discover([workspace], 4).then(() => {
+void discover().then(() => {
   server.listen(port, '127.0.0.1', () => console.log(`MegaGit harness: http://localhost:${port}/  (workspace: ${workspace}, ${app.repos.repos.length} repositories)`));
 });

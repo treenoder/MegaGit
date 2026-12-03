@@ -46,7 +46,7 @@ async function resolveGitDir(dir: string): Promise<{ gitDir: string; commonDir: 
  * Finds git repositories in the given folders: the folder itself (or the repository it lives in)
  * and repositories nested in subfolders up to `depth` levels (e.g. repos/*).
  */
-export async function discoverRepos(folders: string[], depth: number, ignored: string[] = [], maxDirs = 15000): Promise<FoundRepo[]> {
+export async function discoverRepos(folders: string[], depth: number, ignored: string[] = [], maxDirs = 15000, walkUp = true): Promise<FoundRepo[]> {
   const found = new Map<string, FoundRepo>();
   let budget = maxDirs;
   const ignoredSet = new Set(ignored.map(p => norm(path.resolve(p)).toLowerCase()));
@@ -55,7 +55,7 @@ export async function discoverRepos(folders: string[], depth: number, ignored: s
   for (const folder of folders) {
     // The folder may be a subfolder of a repository: walk up.
     let top = await resolveGitDir(folder);
-    if (!top) {
+    if (!top && walkUp) {
       let cur = path.dirname(folder);
       for (let i = 0; i < 30 && cur !== path.dirname(cur); i++, cur = path.dirname(cur)) {
         const up = await resolveGitDir(cur);
@@ -64,7 +64,7 @@ export async function discoverRepos(folders: string[], depth: number, ignored: s
           break;
         }
       }
-    } else if (!isIgnored(folder)) {
+    } else if (top && !isIgnored(folder)) {
       found.set(norm(folder), { root: norm(folder), gitDir: top.gitDir, commonDir: top.commonDir, kind: 'root' });
     }
 
@@ -142,9 +142,10 @@ export class RepoManager {
     private readonly opts: ManagerOptions,
   ) {}
 
-  async discover(folders: string[], depth: number, ignored: string[] = []): Promise<void> {
+  /** `walkUp`: also accept a repository that contains the folder (off for the tutorial sandbox). */
+  async discover(folders: string[], depth: number, ignored: string[] = [], walkUp = true): Promise<void> {
     this.folders = folders.map(norm);
-    const found = await discoverRepos(folders, depth, ignored);
+    const found = await discoverRepos(folders, depth, ignored, undefined, walkUp);
     const old = new Map(this.repos.map(r => [r.root, r]));
     const base = this.folders;
     this.repos = found.map((f, i) => {

@@ -1,10 +1,13 @@
 import { App, explain } from '../app';
 import { GitError } from '../git/exec';
+import { predictConflicts } from '../git/predict';
 import { Repo } from '../git/repo';
-import { Fact } from '../host';
+import { Fact, NotifyAction } from '../host';
 import { t, tn } from '../i18n';
-import { commitList, dirtyCount, headName } from './branch';
+import { commitList, dirtyCount, headName, moveToNewBranch } from './branch';
 import { opInfo } from './catalog';
+import { worthPullRequest } from '../weblinks';
+import { createPullRequest, requestName, webRepo } from './web';
 
 export async function fetch(app: App, repos: Repo[] = app.repos.repos, silent = false): Promise<void> {
   if (!repos.length) return;
@@ -61,10 +64,11 @@ export async function update(app: App, repos: Repo[] = app.repos.repos): Promise
             { value: 'rebase', label: t('Rebase (linear history)'), hint: rb.what },
           ],
         },
-        { id: 'remember', type: 'checkbox', label: t('Remember my choice and do not ask again'), value: true, hint: t('You can change it later: Settings → MegaGit → Update Method.') },
+        // The tutorial sandbox must not change the user's settings.
+        ...(app.sandbox ? [] : [{ id: 'remember', type: 'checkbox' as const, label: t('Remember my choice and do not ask again'), value: true, hint: t('You can change it later: Settings → MegaGit → Update Method.') }]),
       ],
       variants: { field: 'method', cases: { merge: { diagram: merge.diagram, command: 'git fetch\ngit merge origin/<branch>' }, rebase: { diagram: rb.diagram, command: 'git fetch\ngit rebase origin/<branch>' } } },
-      facts: [{ kind: 'ok', text: t('Uncommitted changes are put aside automatically and returned afterwards.') }],
+      facts: [{ kind: 'ok', text: t('Uncommitted changes are put aside automatically and returned afterwards.') }, ...(await updateForecast(app, repos))],
       undo: merge.undo,
       confirm: t('Update'),
       required: true,
@@ -121,6 +125,23 @@ export async function update(app: App, repos: Repo[] = app.repos.repos): Promise
     const notes = outcomes.filter(o => o.note).map(o => `${o.repo.name}: ${o.note}`);
     app.host.notify('info', t('Everything is up to date.') + (notes.length ? ' (' + notes.join('; ') + ')' : ''));
   }
+}
+
+/** For the Update dialog: do your unpushed commits collide with what the server had at the last fetch? */
+async function updateForecast(app: App, repos: Repo[]): Promise<Fact[]> {
+  const facts: Fact[] = [];
+  for (const repo of repos) {
+    const st = repo.status;
+    if (!st?.upstream || !st.ahead || !st.behind || st.state !== 'none') continue;
+    const files = await predictConflicts(repo, 'HEAD', st.upstream);
+    if (!files?.length) continue;
+    facts.push({
+      kind: 'warn',
+      text: app.label(repo) + tn(files.length, 'Your commits and the commits on the server changed the same lines in {n} file. Update will stop and ask you to resolve the conflict; nothing is lost.|Your commits and the commits on the server changed the same lines in {n} files. Update will stop and ask you to resolve the conflicts; nothing is lost.'),
+      items: files.slice(0, 8),
+    });
+  }
+  return facts;
 }
 
 interface PushPlan {
@@ -244,7 +265,14 @@ async function runPush(app: App, plans: PushPlan[], tags: boolean, force: boolea
   for (const r of results.filter(x => x.error)) {
     const ex = explain(r.error);
     const detail = r.error instanceof GitError ? r.error.output : undefined;
-    if (ex.kind === 'rejected') {
+    if (ex.kind === 'protected') {
+      app.onActivity.fire('fail:protected');
+      app.host.notify('warn', app.label(r.plan.repo) + ex.text, [
+        { label: t('Move Commits to a New Branch…'), run: () => moveToNewBranch(app, r.plan.repo) },
+        { label: t('Learn more'), run: () => app.host.showGuide('protected') },
+      ], detail);
+    } else if (ex.kind === 'rejected') {
+      app.onActivity.fire('fail:rejected');
       app.host.notify('warn', app.label(r.plan.repo) + ex.text, [
         { label: t('Update and Push Again'), run: async () => { await update(app, [r.plan.repo]); if ((r.plan.repo.status?.behind ?? 0) === 0 && r.plan.repo.status?.state === 'none') await push(app, [r.plan.repo]); } },
         { label: t('Force Push…'), run: () => forcePush(app, r.plan.repo) },
@@ -255,9 +283,21 @@ async function runPush(app: App, plans: PushPlan[], tags: boolean, force: boolea
   }
   if (okList.length) {
     const total = okList.reduce((n, r) => n + r.plan.ahead, 0);
+    // Feature branches usually continue with a pull request; every repository has its own server.
+    const forPr: { plan: PushPlan; name: string }[] = [];
+    if (!force) {
+      for (const { plan } of okList) {
+        if (!worthPullRequest(plan.target)) continue;
+        const w = await webRepo(app, plan.repo, plan.remote).catch(() => undefined);
+        if (w) forPr.push({ plan, name: requestName(w) });
+      }
+    }
+    const actions: NotifyAction[] = [];
+    if (forPr.length === 1) actions.push({ label: t('Create {0}', forPr[0].name), run: () => createPullRequest(app, forPr[0].plan.repo, forPr[0].plan.branch) });
+    else if (forPr.length > 1) actions.push({ label: t('Create Pull Requests ({0})', forPr.length), run: async () => { for (const p of forPr) await createPullRequest(app, p.plan.repo, p.plan.branch); } });
     app.host.notify('info', okList.length === 1
       ? app.label(okList[0].plan.repo) + tn(total, 'Pushed {n} commit to {0}.|Pushed {n} commits to {0}.', `${okList[0].plan.remote}/${okList[0].plan.target}`)
-      : tn(total, 'Pushed {n} commit in {0} repositories.|Pushed {n} commits in {0} repositories.', okList.length));
+      : tn(total, 'Pushed {n} commit in {0} repositories.|Pushed {n} commits in {0} repositories.', okList.length), actions);
   }
 }
 

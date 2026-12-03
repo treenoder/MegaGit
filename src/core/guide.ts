@@ -69,7 +69,7 @@ export function guideTopics(): GuideTopic[] {
       id: 'tour',
       group: 'start',
       title: t('A two-minute tour of MegaGit'),
-      lead: t('MegaGit has three main places, the same as in JetBrains IDEs.'),
+      lead: t('MegaGit has three main places.'),
       steps: [
         { text: t('**Commit view** (side bar, Alt+0): your changed files, tick boxes, the commit message and the Commit button.'), button: commitView },
         { text: t('**Log** (bottom panel, Alt+9): the history as a graph. Click a commit to see its changes; right-click for actions.'), button: logView },
@@ -421,7 +421,7 @@ export function guideTopics(): GuideTopic[] {
       id: 'multi',
       group: 'more',
       title: t('Work with several repositories at once'),
-      lead: t('MegaGit finds every repository in the opened folder: the root one and nested ones (for example repos/*). They are shown together and most actions work on all of them.'),
+      lead: t('MegaGit finds every repository in the opened folder: the root one and nested ones. They are shown together and most actions work on all of them.'),
       steps: [
         { text: t('**Commit view:** each repository is a section. Tick files in several, write one message, press Commit — each repository gets its own commit.'), button: commitView },
         { text: t('**Log:** commits of all repositories in one list, coloured by repository. Use the Repository filter to focus.'), button: logView },

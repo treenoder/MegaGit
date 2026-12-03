@@ -1,6 +1,6 @@
 # MegaGit
 
-A fast, complete Git client for **VS Code, Cursor** and other VS Code–based editors, in the style of the JetBrains IDEs — built so that even someone who has never used Git knows what will happen before pressing a button.
+A fast, complete Git client for **VS Code, Cursor** and other VS Code–based editors — built so that even someone who has never used Git knows what will happen before pressing a button.
 
 *Русская версия — [ниже](#megagit-по-русски).*
 
@@ -11,7 +11,7 @@ A fast, complete Git client for **VS Code, Cursor** and other VS Code–based ed
 | **Commit view** (side bar, `Alt+0`) | Changed files of all repositories in one tree. Tick what goes into the commit, click to see the diff, write the message, *Commit* or *Commit and Push*. Shelf (stashes), amend, rollback, conflict resolution with a 3‑way merge editor. |
 | **Log** (bottom panel, `Alt+9`) | Commit graph, branches tree, details with changed files. Search by text or commit ID; filter by branch, author, date, repository, file. Right‑click a commit: cherry‑pick, revert, reset, undo, edit message, squash, drop, new branch/tag, patch. |
 | **Branches** (status bar, ``Alt+` ``) | Checkout (with “smart checkout” that carries your edits along), new branch, merge, rebase, rename, delete, compare, push, tags. |
-| **Multi‑repository projects** | A root repository plus repositories in sub‑folders (for example `repos/*`) and submodules are found automatically. One commit message commits to every repository with ticked files; Update / Push / Fetch work on all of them; a branch that exists in several repositories is switched everywhere at once; the Log shows all histories merged by time, colour‑coded by repository. |
+| **Multi‑repository projects** | A root repository plus repositories in sub‑folders and submodules are found automatically. One commit message commits to every repository with ticked files; Update / Push / Fetch work on all of them; a branch that exists in several repositories is switched everywhere at once; the Log shows all histories merged by time, colour‑coded by repository. |
 | **Guidance everywhere** | Every operation has a **before / after picture**, a list of what will really happen in *your* repository (“2 commits will leave branch main…”), the Git command that will run, and how to undo it. Hover any button for the same explanation. |
 | **“I want to…” Guide** | Recipes by intention (“undo my last commit”, “get teammates’ changes”, “Git says *rejected* — what now?”) with buttons that perform the steps. |
 | **Interactive tutorial** | 20 short hands‑on lessons, from the first commit to conflicts, “push rejected”, squash and multi‑repository work. You do every task yourself in the real Commit view, Log and Branches; steps tick themselves off when they are really done. Each lesson builds a throwaway practice project (a sandbox) outside your workspace: your own repositories are hidden and untouched, any lesson can be restarted or picked by topic, and the sandbox is deleted without a trace when you exit. |
@@ -90,7 +90,7 @@ npm run package      # megagit-<version>.vsix
 
 # MegaGit по‑русски
 
-Быстрый и полноценный Git‑клиент для **VS Code, Cursor** и других редакторов на базе VS Code — в духе клиента из IDE JetBrains. Сделан так, чтобы даже человек, который никогда не видел Git, знал, что произойдёт, ещё до нажатия кнопки.
+Быстрый и полноценный Git‑клиент для **VS Code, Cursor** и других редакторов на базе VS Code. Сделан так, чтобы даже человек, который никогда не видел Git, знал, что произойдёт, ещё до нажатия кнопки.
 
 Язык интерфейса по умолчанию — английский. Русский включается в настройках: `megagit.language` → `ru`.
 
@@ -99,7 +99,7 @@ npm run package      # megagit-<version>.vsix
 - **Окно коммита** (боковая панель, `Alt+0`): изменённые файлы всех репозиториев одним деревом. Отмечаете галочками, что войдёт в коммит, кликом открываете дифф, пишете сообщение — «Закоммитить» или «Закоммитить и отправить». Полка (stash), amend, откат, разрешение конфликтов в трёхстороннем редакторе.
 - **Лог** (нижняя панель, `Alt+9`): граф коммитов, дерево веток, детали с изменёнными файлами. Поиск по тексту и ID, фильтры по ветке, автору, дате, репозиторию, файлу. Правый клик по коммиту: cherry‑pick, revert, reset, отмена, правка сообщения, squash, drop, новая ветка или тег, патч.
 - **Ветки** (статус‑бар, ``Alt+` ``): переключение (с «умным» переносом ваших правок), создание, слияние, перебазирование, переименование, удаление, сравнение, теги.
-- **Проекты из нескольких репозиториев**: корневой репозиторий плюс репозитории в подпапках (например, `repos/*`) и сабмодули находятся автоматически. Одно сообщение коммитит во все репозитории с отмеченными файлами; «Обновить», Push и Fetch работают сразу по всем; общую ветку можно переключить везде одним действием; лог показывает все истории вместе, с цветовой меткой репозитория.
+- **Проекты из нескольких репозиториев**: корневой репозиторий плюс репозитории в подпапках и сабмодули находятся автоматически. Одно сообщение коммитит во все репозитории с отмеченными файлами; «Обновить», Push и Fetch работают сразу по всем; общую ветку можно переключить везде одним действием; лог показывает все истории вместе, с цветовой меткой репозитория.
 - **Подсказки везде**: у каждой операции есть картинка **«сейчас / после»**, список того, что реально произойдёт именно в вашем репозитории, команда Git, которая будет выполнена, и способ отмены. То же самое — при наведении на любую кнопку.
 - **Гайд «Я хочу…»**: рецепты по намерению («отменить последний коммит», «получить изменения коллег», «Git пишет rejected — что делать?») с кнопками, которые выполняют шаги.
 - **Интерактивный туториал**: 20 коротких практических уроков — от первого коммита до конфликтов, «push rejected», squash и работы с несколькими репозиториями. Каждое задание вы выполняете сами в настоящих окнах MegaGit, а шаги отмечаются автоматически, когда действительно сделаны. Для урока создаётся одноразовый учебный проект (песочница) вне вашей рабочей папки: ваши репозитории скрыты и не затрагиваются, любой урок можно начать заново или выбрать по теме, а при выходе песочница удаляется без следа. Команда: «MegaGit: Открыть интерактивный туториал».

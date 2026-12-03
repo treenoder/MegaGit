@@ -1,5 +1,5 @@
 {
-  "ext.description": "A fast, complete Git client in the style of JetBrains IDEs: commit view, log with graph, branches, multi-repository projects — with previews that show what every operation will do.",
+  "ext.description": "A fast, complete Git client: commit view, log with graph, branches, multi-repository projects — with previews that show what every operation will do.",
   "ext.untrusted": "MegaGit runs Git, which can execute code configured in a repository. It is disabled until you trust the workspace.",
   "view.commit": "Commit",
   "view.log": "Log",
@@ -51,7 +51,7 @@
   "cfg.logOrder": "Order of commits in the Log.",
   "cfg.logOrder.date": "By date (fastest).",
   "cfg.logOrder.topo": "Keep each branch together.",
-  "cfg.scanDepth": "How deep to look for repositories in sub-folders (0 = only the opened folder). Example: with \"repos/api\" and \"repos/web\" inside the project, depth 2 is enough.",
+  "cfg.scanDepth": "How deep to look for repositories in sub-folders (0 = only the opened folder). Example: for repositories that lie two folders below the opened one, depth 2 is enough.",
   "cfg.ignoredRepositories": "Folders that MegaGit should not treat as repositories (paths relative to the workspace folder, e.g. \"vendor/lib\").",
   "cfg.gitPath": "Path to the Git executable. Empty = use the \"git.path\" setting or the one found in PATH.",
   "wt.title": "Get started with MegaGit",

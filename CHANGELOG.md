@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Wording of the description, the guide and the settings.
+
 ## 0.3.0
 
 - **Commit message by the AI of your IDE.** The ✨ button in the commit box (command *MegaGit: Write the Commit Message with AI*) writes the message for the ticked changes, following your own rules from `megagit.ai.commitMessagePrompt`. Where the IDE gives extensions a model (VS Code with Copilot) the text appears in the box; where it does not (Cursor), a ready request opens in the agent chat — you send it, the agent saves the message to a file hidden from Git, and MegaGit moves it into the commit box. Nothing is committed for you. `megagit.ai.commitMessageVia` chooses the way, `megagit.ai.model` the model.

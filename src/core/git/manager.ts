@@ -45,7 +45,7 @@ async function resolveGitDir(dir: string): Promise<{ gitDir: string; commonDir: 
 
 /**
  * Finds git repositories in the given folders: the folder itself (or the repository it lives in)
- * and repositories nested in subfolders up to `depth` levels (e.g. repos/*).
+ * and repositories nested in subfolders up to `depth` levels.
  */
 export async function discoverRepos(folders: string[], depth: number, ignored: string[] = [], maxDirs = 15000, walkUp = true): Promise<FoundRepo[]> {
   const found = new Map<string, FoundRepo>();

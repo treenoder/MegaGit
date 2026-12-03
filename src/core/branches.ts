@@ -1,4 +1,4 @@
-// The "Branches" popup (like the branch widget in JetBrains IDEs), built on the host's quick pick.
+// The "Branches" popup, built on the host's quick pick.
 import { runAction } from './actions';
 import { App } from './app';
 import { Repo } from './git/repo';

@@ -107,8 +107,11 @@ export function mountGuide(root: HTMLElement): void {
 export function mountDialogHost(root: HTMLElement): void {
   root.className = 'dialog-host';
   setOps(allOps(), true);
+  let retire: (() => void) | undefined;
   const show = (d: { id: number; spec: DialogSpec }) => {
-    mountDialog(root, d.spec, result => {
+    // A newer dialog replaces the one on screen: the old one must stop listening to the keyboard.
+    retire?.();
+    retire = mountDialog(root, d.spec, result => {
       clear(root);
       void call('dialogResult', { id: d.id, result });
     }, op => action('guide', { ref: op }));

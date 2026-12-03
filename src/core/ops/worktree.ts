@@ -162,6 +162,8 @@ export async function removeWorktree(app: App, repo: Repo, wt: Worktree): Promis
   );
   const dirty = status.length;
   const label = wt.branch ?? wt.head.slice(0, 8);
+  // Git wants the flag twice for a locked worktree: once is enough only for uncommitted changes.
+  const force = wt.locked ? ['--force', '--force'] : dirty ? ['--force'] : [];
   const facts: Fact[] = [{ kind: 'ok', text: t('The branch **{0}** and all its commits stay in the repository. Only the folder is deleted.', label) }];
   if (dirty) facts.unshift({ kind: 'danger', text: tn(dirty, 'This folder has {n} uncommitted change. It will be deleted for good — commit it there first if you need it.|This folder has {n} uncommitted changes. They will be deleted for good — commit them there first if you need them.'), items: status.slice(0, 8).map(l => l.slice(3)) });
   if (wt.locked) facts.push({ kind: 'warn', text: t('This worktree is locked (someone protected it from removal). Removing it anyway.') });
@@ -171,17 +173,14 @@ export async function removeWorktree(app: App, repo: Repo, wt: Worktree): Promis
     danger: dirty ? 2 : 1,
     intro: t('Deletes the folder **{0}**. It is one of the folders of this repository; the repository itself and your current folder are not touched.', wt.path),
     facts,
-    command: `git worktree remove ${dirty || wt.locked ? '--force ' : ''}${wt.path}`,
+    command: `git worktree remove ${force.map(f => f + ' ').join('')}${wt.path}`,
     undo: dirty ? undefined : t('Add the worktree again: the branch is still there.'),
     confirm: t('Remove Folder'),
     required: true,
   });
   if (!res) return;
-  const args = ['worktree', 'remove'];
-  if (dirty) args.push('--force');
-  if (wt.locked) args.push('--force');
   const ok = await app.run(t('Removing the folder…'), repo, async () => {
-    await repo.mutate([...args, wt.path]);
+    await repo.mutate(['worktree', 'remove', ...force, wt.path]);
     return true;
   });
   if (ok) app.host.notify('info', app.label(repo) + t('The folder is removed. The branch {0} is still in the repository.', label));

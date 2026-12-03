@@ -83,6 +83,7 @@ async function dispatch(app: App, id: string, ctx: ActionContext): Promise<void>
     // ---- refs
     case 'checkout': return ref ? void (await branch.checkout(app, repo, ref)) : undefined;
     case 'newBranchFrom': return branch.newBranch(app, repo, ref ?? hash);
+    case 'updateBranch': return ref ? sync.updateBranch(app, repo, ref) : undefined;
     case 'merge': return ref ? branch.merge(app, repo, ref) : undefined;
     case 'rebase': return ref ? branch.rebase(app, repo, ref) : undefined;
     case 'renameBranch': return ref ? branch.renameBranch(app, repo, ref) : undefined;

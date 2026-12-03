@@ -593,6 +593,90 @@ test('interactive rebase: the todo list is built from the edited steps', () => {
   assert.equal(typeof buildTodo([{ id: 'a', action: 'drop' }], original, () => 'x'), 'string');
 });
 
+// ------------------------------------------------------------------ update of a branch that is not checked out
+
+test('update a branch you are not on: moves forward, files untouched, undo; own commits, diverged, open elsewhere, deleted on server', async () => {
+  const remote = makeDir('remote');
+  sh(remote, 'init', '-q', '--bare', '-b', 'main');
+  const mine = initRepo('mine');
+  const base = commitFile(mine, 'a.txt', 'a\n', 'base');
+  sh(mine, 'remote', 'add', 'origin', remote);
+  sh(mine, 'push', '-q', '-u', 'origin', 'main');
+  sh(mine, 'checkout', '-q', '-b', 'feature');
+  commitFile(mine, 'f.txt', 'f\n', 'feature work');
+  write(mine, 'a.txt', 'not committed\n');
+  const mate = makeDir('mate');
+  sh(mate, 'clone', '-q', remote, '.');
+  commitFile(mate, 'm1.txt', 'm\n', 'mate 1');
+  const m2 = commitFile(mate, 'm2.txt', 'm\n', 'mate 2');
+  sh(mate, 'push', '-q');
+  const { app, host, repo } = await makeApp(mine);
+  const updateMain = () => runAction(app, 'updateBranch', { repo: repo.id, ref: 'main' });
+  const button = (label: string) => host.notes[host.notes.length - 1].actions.find(a => a.label === label)!;
+
+  // Offered for a branch that follows the server; the current branch keeps its own Update; a branch without a server has none.
+  assert.ok(refMenu(repo, repo.findRef('main')!).some(e => e.id === 'updateBranch'));
+  assert.deepEqual(refMenu(repo, repo.findRef('feature')!).filter(e => /^update/.test(e.id)).map(e => e.id), ['update']);
+  sh(mine, 'branch', 'local-only');
+  await app.repos.refreshNow(repo, true);
+  assert.ok(!refMenu(repo, repo.findRef('local-only')!).some(e => e.id === 'updateBranch'));
+
+  // The branch moves to the server's commits; the current branch and the uncommitted edit stay.
+  await updateMain();
+  assert.deepEqual(host.errors(), []);
+  assert.equal(host.dialogs[0].op, 'updateBranch');
+  assert.equal(host.dialogs[0].command, 'git fetch origin main\ngit fetch . origin/main:main');
+  assert.equal(sh(mine, 'rev-parse', 'main'), m2);
+  assert.equal(repo.findRef('main')!.hash, m2, 'the Log sees the branch in its new place');
+  assert.equal(repo.status!.head, 'feature');
+  assert.equal(readFileSync(path.join(mine, 'a.txt'), 'utf8'), 'not committed\n');
+  assert.match(host.last(), /main is updated: 2 new commits received\. You are still on feature\./);
+
+  // Undo puts the branch back; a second update brings the commits again; a third has nothing to do.
+  await button('Undo').run();
+  assert.equal(sh(mine, 'rev-parse', 'main'), base);
+  await updateMain();
+  assert.equal(sh(mine, 'rev-parse', 'main'), m2);
+  await updateMain();
+  assert.match(host.last(), /main is up to date/);
+
+  // Commits of its own that are not pushed: nothing to receive, and they are mentioned.
+  const own = sh(mine, 'commit-tree', 'main^{tree}', '-p', 'main', '-m', 'own');
+  sh(mine, 'update-ref', 'refs/heads/main', own);
+  await app.repos.refreshNow(repo, true);
+  await updateMain();
+  assert.match(host.last(), /already has everything from the server\. It has 1 commit of its own/);
+
+  // Both sides have new commits: joining them needs a checkout, which is offered and never done silently.
+  commitFile(mate, 'm3.txt', 'm\n', 'mate 3');
+  sh(mate, 'push', '-q');
+  await updateMain();
+  assert.match(host.last(), /cannot be updated from here: it has commits of its own \(1\) and the server has new ones \(1\)/);
+  assert.equal(sh(mine, 'rev-parse', 'main'), own);
+  assert.ok(button('Checkout and Update'));
+
+  // Open in another folder of the repository: git would not let it move, and the user is sent there.
+  sh(mine, 'branch', '--track', 'release', 'origin/main');
+  sh(mine, 'update-ref', 'refs/heads/release', base);
+  const folder = path.join(path.dirname(mine), path.basename(mine) + '-release');
+  sh(mine, 'worktree', 'add', '-q', folder, 'release');
+  await app.repos.refreshNow(repo, true);
+  await runAction(app, 'updateBranch', { repo: repo.id, ref: 'release' });
+  assert.match(host.last(), /release is open in another folder of this repository/);
+  assert.equal(sh(mine, 'rev-parse', 'release'), base);
+
+  // The server branch was deleted (merged and removed): said plainly instead of git's error.
+  sh(mine, 'branch', 'done-work', base);
+  sh(mine, 'push', '-q', '-u', 'origin', 'done-work');
+  sh(mate, 'push', '-q', 'origin', '--delete', 'done-work');
+  await app.repos.refreshNow(repo, true);
+  const errorsBefore = host.errors().length;
+  await runAction(app, 'updateBranch', { repo: repo.id, ref: 'done-work' });
+  assert.match(host.last(), /done-work no longer exists on the server/);
+  assert.equal(host.notes.filter(n => n.kind === 'error').length, 0);
+  assert.equal(host.errors().length, errorsBefore + 1);
+});
+
 // ------------------------------------------------------------------ worktrees
 
 test('worktrees: a second folder for another branch, listed, protected from double checkout, removed', async () => {
@@ -634,4 +718,16 @@ test('worktrees: a second folder for another branch, listed, protected from doub
   assert.equal(existsSync(folder), false);
   assert.ok(sh(dir, 'rev-parse', '--verify', 'feature/login'));
   assert.deepEqual((await listWorktrees(repo)).map(w => w.branch), ['main', 'hotfix']);
+
+  // A locked folder without changes of its own: git wants to be told twice, and is.
+  const hotfix = path.join(path.dirname(dir), 'hotfix-folder');
+  sh(dir, 'worktree', 'lock', hotfix);
+  const locked = (await listWorktrees(repo)).find(w => w.branch === 'hotfix')!;
+  assert.equal(locked.locked, true);
+  const errorsBefore = host.errors().length;
+  await removeWorktree(app, repo, locked);
+  assert.deepEqual(host.errors().slice(errorsBefore), []);
+  assert.match(host.dialogs[host.dialogs.length - 1].command!, /remove --force --force /);
+  assert.equal(existsSync(hotfix), false);
+  assert.deepEqual((await listWorktrees(repo)).map(w => w.branch), ['main']);
 });

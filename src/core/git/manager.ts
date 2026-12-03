@@ -180,8 +180,8 @@ export class RepoManager {
   private fresh = new Set<string>();
   private saveTimer?: ReturnType<typeof setTimeout>;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private running = new Map<string, Promise<void>>();
-  private again = new Set<string>();
+  /** Refreshes in flight. The entry remembers WHICH object is being read: a re-scan creates new ones for the same folders. */
+  private running = new Map<string, { repo: Repo; p: Promise<void>; again: boolean }>();
   private dirty = new Set<string>();
   private folders: string[] = [];
 
@@ -270,7 +270,13 @@ export class RepoManager {
   /** Resolves once the status of the repository has been read in this session. Actions wait for it: they must not rely on remembered data. */
   ready(repo: Repo): Promise<void> {
     if (this.fresh.has(repo.root)) return Promise.resolve();
-    return this.running.get(repo.root + '|r') ?? this.running.get(repo.root + '|s') ?? this.refreshNow(repo, false);
+    return this.inFlight(repo, '|r')?.p ?? this.inFlight(repo, '|s')?.p ?? this.refreshNow(repo, false);
+  }
+
+  /** The refresh of exactly this object that is running now (not of the object it replaced after a re-scan). */
+  private inFlight(repo: Repo, kind: '|r' | '|s') {
+    const run = this.running.get(repo.root + kind);
+    return run?.repo === repo ? run : undefined;
   }
 
   private setBusy(repo: Repo, delta: number): void {
@@ -278,7 +284,11 @@ export class RepoManager {
     const after = Math.max(0, before + delta);
     if (after) this.busy.set(repo.root, after);
     else this.busy.delete(repo.root);
-    if (!before !== !after) this.onBusy.fire(repo);
+    if (!before !== !after) {
+      // Counted per folder; told about the object shown now (a re-scan may have replaced the one being read).
+      const live = this.repos.find(r => r.root === repo.root);
+      if (live) this.onBusy.fire(live);
+    }
   }
 
   /** Remembers the statuses for the next session (a moment after the last change, not on every one). */
@@ -306,11 +316,13 @@ export class RepoManager {
   /** Refreshes status (and refs when `refs` is set) right now; concurrent calls are coalesced. */
   refreshNow(repo: Repo, refs: boolean): Promise<void> {
     const key = repo.root + (refs ? '|r' : '|s');
-    const cur = this.running.get(key);
+    const cur = this.inFlight(repo, refs ? '|r' : '|s');
     if (cur) {
-      this.again.add(key);
-      return cur;
+      cur.again = true;
+      return cur.p;
     }
+    // A refresh of the object this one replaced may still be running: it fills the old object, so this one gets its own.
+    const current = () => this.repos.includes(repo);
     // Changed files are what the user is waiting for, so every status goes before any list of branches.
     // "Busy" means the changed files are being read (or wait for their turn); branches arriving later do not count.
     const status = () => {
@@ -320,42 +332,50 @@ export class RepoManager {
         .catch(() => undefined)
         .then(() => {
           this.stats.statuses++;
-          this.fresh.add(repo.root);
-          this.saveSoon();
+          // A replaced object must not vouch for the one shown now.
+          if (current()) {
+            this.fresh.add(repo.root);
+            this.saveSoon();
+          }
           this.setBusy(repo, -1);
         });
     };
     const loadRefs = () => this.pool.run(1, () => repo.loadRefs()).catch(() => undefined);
     /** The names of the two sides of a merge or rebase are looked up among the branches: read the state again with them. */
     const inOperation = () => !!repo.status && repo.status.state !== 'none';
-    const p = (async () => {
+    /** Views hear only about the objects they show: a replaced one finishes its reading in silence. */
+    const tell = (e: Emitter<Repo>) => {
+      if (current()) e.fire(repo);
+    };
+    const run = { repo, again: false, p: Promise.resolve() };
+    run.p = (async () => {
       try {
         do {
-          this.again.delete(key);
+          run.again = false;
           if (!refs) {
             await status();
-            this.onStatus.fire(repo);
+            tell(this.onStatus);
           } else if (!this.fresh.has(repo.root)) {
             // First look at this repository: its changes are shown the moment they are known, the branches follow.
             await status();
-            this.onStatus.fire(repo);
+            tell(this.onStatus);
             await loadRefs();
-            this.onRefs.fire(repo);
+            tell(this.onRefs);
             if (inOperation()) await status();
-            this.onStatus.fire(repo);
+            tell(this.onStatus);
           } else {
             await Promise.all([status(), loadRefs()]);
             if (inOperation()) await status();
-            this.onRefs.fire(repo);
-            this.onStatus.fire(repo);
+            tell(this.onRefs);
+            tell(this.onStatus);
           }
-        } while (this.again.has(key));
+        } while (run.again && current());
       } finally {
-        this.running.delete(key);
+        if (this.running.get(key) === run) this.running.delete(key);
       }
     })();
-    this.running.set(key, p);
-    return p;
+    this.running.set(key, run);
+    return run.p;
   }
 
   /** Debounced refresh, used by file watchers. */
@@ -373,7 +393,9 @@ export class RepoManager {
       key,
       setTimeout(() => {
         this.timers.delete(key);
-        void this.refreshNow(repo, refs);
+        // The repositories may have been re-scanned while the timer was waiting: refresh the object shown now.
+        const live = this.repos.find(r => r.root === repo.root);
+        if (live) void this.refreshNow(live, refs);
       }, delay),
     );
   }

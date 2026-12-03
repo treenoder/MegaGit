@@ -131,6 +131,15 @@ function defs(): Record<string, Def> {
       danger: 1,
       diagram: g('A B<A C<B X<B@1 Y<X@1 | {cur}@C! origin/{cur}@Y', "A B<A X<B Y<X C'<Y+ C<B@1- | {cur}@C'! origin/{cur}@Y", t('Your commit C is re-created as C′ on top of the server commits.')),
     },
+    updateBranch: {
+      title: t('Update a branch you are not on'),
+      what: t('Downloads the new commits of this branch from the server and moves the branch forward to them. You stay on your current branch and your files are not touched.'),
+      when: t('You are about to merge, rebase or compare with a branch (usually main) and want its latest state without switching to it.'),
+      undo: t('Click "Undo" in the notification: the branch returns to where it was.'),
+      danger: 0,
+      names: { cur: 'feature', other: 'main' },
+      diagram: g('A B<A E<B@1 | {cur}@E! {other}@B origin/{other}@B', 'A B<A C<B+ D<C+ E<B@1 | {cur}@E! {other}@D origin/{other}@D', t('Only the branch label moves. Your current branch and your files stay as they are.')),
+    },
     checkout: {
       title: t('Checkout (switch branch)'),
       what: t('Switches your working folder to another branch: files change to look like that branch. New commits will go to it.'),

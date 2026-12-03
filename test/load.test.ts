@@ -103,6 +103,28 @@ test('load: a routine re-scan that finds the same repositories reads nothing aga
   mgr.dispose();
 });
 
+test('load: a re-scan while repositories are still being read does not leave the new list unread', async () => {
+  const root = project(2);
+  const { git } = spyGit();
+  const mgr = new RepoManager(git, { untracked: () => 'all', active: () => true, parallel: 1 });
+  const told: boolean[] = [];
+  mgr.onStatus.on(r => told.push(mgr.repos.includes(r)));
+  // The window has just opened and a setting changes at once: the second scan starts before the first has read anything.
+  const first = mgr.discover([root], 3);
+  const second = mgr.discover([root], 3);
+  await Promise.all([first, second]);
+
+  assert.equal(mgr.repos.length, 3);
+  for (const r of mgr.repos) {
+    assert.ok(r.status, `${r.name}: the repository on screen has its status`);
+    assert.equal(mgr.isStale(r), false);
+    assert.equal(mgr.isBusy(r), false);
+  }
+  assert.ok(mgr.repos.slice(1).every(r => r.status!.files.length === 1 && r.refs.length === 1));
+  assert.ok(told.length > 0 && told.every(Boolean), 'views hear only about the repositories they show');
+  mgr.dispose();
+});
+
 test('load: the last session is shown at once, marked as not confirmed, then replaced', async () => {
   const root = project(2);
   const cache = memoryCache();

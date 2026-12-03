@@ -4,7 +4,7 @@ import { predictConflicts } from '../git/predict';
 import { Repo } from '../git/repo';
 import { Fact, NotifyAction } from '../host';
 import { t, tn } from '../i18n';
-import { commitList, dirtyCount, headName, moveToNewBranch } from './branch';
+import { checkout, commitList, dirtyCount, headName, moveToNewBranch } from './branch';
 import { opInfo } from './catalog';
 import { worthPullRequest } from '../weblinks';
 import { createPullRequest, requestName, webRepo } from './web';
@@ -127,6 +127,123 @@ export async function update(app: App, repos: Repo[] = app.repos.repos): Promise
   }
 }
 
+/** The server an upstream belongs to: the longest server name it starts with (a name may itself contain a slash). */
+function serverOf(upstream: string | null | undefined, remotes: { name: string }[]): string | undefined {
+  if (!upstream) return undefined;
+  return remotes
+    .map(r => r.name)
+    .filter(n => upstream.startsWith(n + '/'))
+    .sort((a, b) => b.length - a.length)[0];
+}
+
+type BranchUpdate =
+  | { kind: 'ok'; got: number }
+  | { kind: 'same'; ahead: number }
+  | { kind: 'diverged'; ahead: number; behind: number }
+  | { kind: 'gone' }
+  | { kind: 'elsewhere'; path: string };
+
+/**
+ * "Update" for a branch that is not checked out: downloads its commits from the server and moves the branch
+ * forward to them. The current branch and the files are not touched, so it works with uncommitted changes too.
+ */
+export async function updateBranch(app: App, repo: Repo, name: string): Promise<void> {
+  const ref = repo.refs.find(r => r.kind === 'head' && r.name === name);
+  if (!ref) return;
+  if (ref.current) return update(app, [repo]);
+  const cur = headName(repo);
+  const upstream = ref.upstream;
+  const server = serverOf(upstream, await repo.remotes());
+  if (!upstream || !server) {
+    app.host.notify('warn', app.label(repo) + t('The branch {0} is not connected to a branch on the server, so there is nowhere to update it from. Push it first.', name));
+    return;
+  }
+  const target = upstream.slice(server.length + 1);
+  const info = opInfo('updateBranch', { cur, other: name });
+  const res = await app.preview({
+    op: 'updateBranch',
+    title: t('Update {0}', name),
+    danger: 0,
+    intro: info.what,
+    facts: [
+      { kind: 'ok', text: t('You stay on `{0}`. Your files and uncommitted changes are not touched.', cur) },
+      { kind: 'info', text: t('It works while `{0}` has no commits of its own that the server lacks. Otherwise the two lines of work have to be joined, and that needs the branch checked out — you will be told.', name) },
+    ],
+    diagram: info.diagram,
+    command: `git fetch ${server} ${target}\ngit fetch . ${upstream}:${name}`,
+    undo: info.undo,
+    confirm: t('Update'),
+  });
+  if (!res) return;
+  const prev = ref.hash;
+  const out = await app.run(t('Updating {0}…', name), repo, async (): Promise<BranchUpdate> => {
+    try {
+      await repo.mutate(['fetch', server, target]);
+    } catch (e) {
+      if (e instanceof GitError && /couldn't find remote ref/i.test(e.output)) return { kind: 'gone' };
+      throw e;
+    }
+    const [ahead, behind] = await repo.aheadBehind(`refs/heads/${name}`, `refs/remotes/${upstream}`);
+    if (!behind) return { kind: 'same', ahead };
+    if (ahead) return { kind: 'diverged', ahead, behind };
+    try {
+      // Git moves the branch only forward, and refuses when it is checked out in another folder of the repository.
+      await repo.mutate(['fetch', '.', `refs/remotes/${upstream}:refs/heads/${name}`]);
+    } catch (e) {
+      const m = e instanceof GitError ? /checked out at '([^']+)'/i.exec(e.output) : null;
+      if (m) return { kind: 'elsewhere', path: m[1] };
+      throw e;
+    }
+    return { kind: 'ok', got: behind };
+  });
+  if (!out) return;
+  const label = app.label(repo);
+  const showInLog: NotifyAction = { label: t('Show in Log'), run: () => app.host.showLog({ refs: [name], repos: [repo.id] }) };
+  switch (out.kind) {
+    case 'gone':
+      app.host.notify('warn', label + t('The branch {0} no longer exists on the server (it was deleted there, usually after being merged), so there is nothing to update it from.', name));
+      return;
+    case 'same':
+      app.host.notify('info', label + (out.ahead ? tn(out.ahead, '{0} already has everything from the server. It has {n} commit of its own that is not pushed yet.|{0} already has everything from the server. It has {n} commits of its own that are not pushed yet.', name) : t('{0} is up to date: the server has nothing new for it.', name)));
+      return;
+    case 'diverged':
+      app.host.notify(
+        'warn',
+        label + t('{0} cannot be updated from here: it has commits of its own ({1}) and the server has new ones ({2}). They have to be joined by a merge or rebase, which needs the branch checked out.', name, out.ahead, out.behind),
+        [
+          {
+            label: t('Checkout and Update'),
+            run: async () => {
+              if (await checkout(app, repo, name)) await update(app, [repo]);
+            },
+          },
+          showInLog,
+        ],
+      );
+      return;
+    case 'elsewhere': {
+      const folder = out.path;
+      app.host.notify('info', label + t('The branch {0} is open in another folder of this repository ({1}), so it cannot be moved from here. Open that folder and press Update there.', name, folder), [{ label: t('Open in a New Window'), run: () => app.host.openFolder(folder, true) }]);
+      return;
+    }
+    case 'ok':
+      app.host.notify('info', label + tn(out.got, '{0} is updated: {n} new commit received. You are still on {1}.|{0} is updated: {n} new commits received. You are still on {1}.', name, cur), [
+        showInLog,
+        {
+          label: t('Undo'),
+          run: async () => {
+            const ok = await app.run(t('Undoing…'), repo, async () => {
+              // The branch may have been checked out since then: move it together with the files in that case.
+              await repo.mutate(repo.status?.head === name ? ['reset', '--keep', prev] : ['update-ref', '-m', 'undo update', `refs/heads/${name}`, prev]);
+              return true;
+            });
+            if (ok) app.host.notify('info', label + t('Undone: the branch is back where it was.'));
+          },
+        },
+      ]);
+  }
+}
+
 /** For the Update dialog: do your unpushed commits collide with what the server had at the last fetch? */
 async function updateForecast(app: App, repos: Repo[]): Promise<Fact[]> {
   const facts: Fact[] = [];
@@ -161,12 +278,14 @@ async function planPush(repo: Repo): Promise<PushPlan | string> {
   if (!st.head) return t('not on a branch');
   const remotes = await repo.remotes();
   if (!remotes.length) return t('no server configured');
-  if (st.upstream) {
-    const slash = st.upstream.indexOf('/');
-    const exists = repo.refs.some(r => r.kind === 'remote' && r.name === st.upstream);
-    const range = exists ? `${st.upstream}..HEAD` : 'HEAD --not --remotes';
+  // An upstream that is a local branch ("main", set by `git branch --track`) has none: push as a branch without an upstream.
+  const upstream = st.upstream;
+  const server = serverOf(upstream, remotes);
+  if (upstream && server) {
+    const exists = repo.refs.some(r => r.kind === 'remote' && r.name === upstream);
+    const range = exists ? `${upstream}..HEAD` : 'HEAD --not --remotes';
     const ahead = exists ? st.ahead : await repo.count('HEAD --not --remotes');
-    return { repo, branch: st.head, remote: st.upstream.slice(0, slash), target: st.upstream.slice(slash + 1), setUpstream: !exists, ahead, behind: exists ? st.behind : 0, subjects: await listRange(repo, range, ahead) };
+    return { repo, branch: st.head, remote: server, target: upstream.slice(server.length + 1), setUpstream: !exists, ahead, behind: exists ? st.behind : 0, subjects: await listRange(repo, range, ahead) };
   }
   const remote = remotes.find(r => r.name === 'origin')?.name ?? remotes[0].name;
   const res = await repo.read(['rev-list', '--count', 'HEAD', '--not', '--remotes=' + remote], { ok: [128] });

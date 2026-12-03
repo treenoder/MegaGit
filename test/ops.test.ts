@@ -239,6 +239,46 @@ test('cherry-pick and revert', async () => {
   assert.ok(!existsSync(path.join(dir, 'f2.txt')));
 });
 
+test('cherry-pick of several commits: a conflict in the middle keeps the rest of the series', async () => {
+  const dir = initRepo();
+  commitFile(dir, 'a.txt', 'a\n', 'base');
+  sh(dir, 'checkout', '-q', '-b', 'feature');
+  const f1 = commitFile(dir, 'f1.txt', '1\n', 'f1');
+  const f2 = commitFile(dir, 'a.txt', 'feature\n', 'f2');
+  const f3 = commitFile(dir, 'f3.txt', '3\n', 'f3');
+  sh(dir, 'checkout', '-q', 'main');
+  const mine = commitFile(dir, 'a.txt', 'mine\n', 'mine');
+  const { app, host, repo } = await makeApp(dir);
+
+  // f1 is copied, f2 collides. Abort takes back everything, the copied f1 included.
+  await cherryPick(app, repo, [f3, f1, f2]);
+  assert.match(host.errors()[0], /conflict/i);
+  assert.equal(repo.status!.state, 'cherry-pick');
+  assert.deepEqual(subjects(dir), ['f1', 'mine', 'base']);
+  await abortOp(app, repo);
+  assert.equal(repo.status!.state, 'none');
+  assert.equal(sh(dir, 'rev-parse', 'HEAD'), mine);
+
+  // Continue goes on with the commits that were still waiting.
+  await cherryPick(app, repo, [f1, f2, f3]);
+  await acceptSide(app, repo, ['a.txt'], 'theirs');
+  await continueOp(app, repo);
+  assert.equal(repo.status!.state, 'none');
+  assert.deepEqual(subjects(dir), ['f3', 'f2', 'f1', 'mine', 'base']);
+  assert.ok(existsSync(path.join(dir, 'f3.txt')));
+
+  // The stopped commit is made by hand in the Commit view: the rest is still waiting, and the banner says so.
+  sh(dir, 'reset', '-q', '--hard', mine);
+  await app.repos.refreshNow(repo, true);
+  await cherryPick(app, repo, [f1, f2, f3]);
+  await acceptSide(app, repo, ['a.txt'], 'theirs');
+  assert.equal(await commit(app, { message: 'f2 by hand', amend: false, push: false }), true);
+  assert.equal(repo.status!.state, 'cherry-pick', 'git still has f3 queued');
+  await continueOp(app, repo);
+  assert.equal(repo.status!.state, 'none');
+  assert.deepEqual(subjects(dir), ['f3', 'f2 by hand', 'f1', 'mine', 'base']);
+});
+
 test('rollback: restores edits, keeps added files as unversioned, trashes untracked', async () => {
   const dir = initRepo();
   commitFile(dir, 'a.txt', 'a\n', 'base');
@@ -318,4 +358,30 @@ test('push, rejected push explanation, update (merge) and update (rebase)', asyn
   assert.equal(subjects(mine)[0], 'my work 2');
   assert.equal(sh(mine, 'rev-list', '--count', '--merges', 'HEAD'), String(+mergesBefore + 1));
   assert.equal(read(mine, 'a.txt'), 'dirty\n');
+});
+
+test('push: a server whose name has a slash, and a branch that follows a local branch', async () => {
+  const remote = makeDir('remote');
+  sh(remote, 'init', '-q', '--bare', '-b', 'main');
+  const mine = initRepo('mine');
+  commitFile(mine, 'a.txt', 'a\n', 'base');
+  sh(mine, 'remote', 'add', 'team/server', remote);
+  sh(mine, 'push', '-q', '-u', 'team/server', 'main');
+  commitFile(mine, 'b.txt', 'b\n', 'more');
+  const { app, host, repo } = await makeApp(mine);
+  assert.equal(repo.status!.upstream, 'team/server/main');
+  await push(app, [repo]);
+  assert.deepEqual(host.errors(), []);
+  assert.match(host.dialogs[0].list!.items[0].label, /main → team\/server\/main/);
+  assert.equal(sh(remote, 'log', '--format=%s', '-1', 'main'), 'more');
+
+  // `git branch --track topic main`: the upstream is a branch on this computer, not on a server.
+  sh(mine, 'checkout', '-q', '--track', '-b', 'topic', 'main');
+  commitFile(mine, 'c.txt', 'c\n', 'topic work');
+  await app.repos.refreshNow(repo, true);
+  assert.equal(repo.status!.upstream, 'main');
+  await push(app, [repo]);
+  assert.deepEqual(host.errors(), []);
+  assert.match(host.dialogs[1].list!.items[0].label, /topic → team\/server\/topic/);
+  assert.equal(sh(remote, 'log', '--format=%s', '-1', 'topic'), 'topic work');
 });

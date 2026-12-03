@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+- **Update a branch you are not on.** Right‑click a branch in the Log or in Branches → *Update*: its new commits are downloaded and the branch moves forward to them, while you stay on your current branch and your files are not touched. If the branch has commits of its own and the server has new ones, MegaGit says so and offers *Checkout and Update*; a branch that is open in another folder or was deleted on the server is explained as well. The notification has *Undo*.
+- Cherry‑pick of several commits is one operation now: after a conflict, *Continue* goes on with the remaining commits (they used to be silently left out) and *Abort* takes back all of them. If the stopped commit is made by hand in the Commit view, the banner still offers to continue the rest.
+- Removing a locked worktree works (Git wants `--force` twice).
+- Push understands a server whose name contains a slash and a branch that follows a local branch.
+- A re‑scan of the project that starts while repositories are still being read no longer leaves the new list with no status.
+- A preview dialog replaced by a newer one is taken away instead of staying on screen, and no longer reacts to Enter / Esc.
+- The hover of the blame annotation shows the author's name as plain text and can run only its own "Show this commit in Log" link.
+
 ## 0.3.1
 
 - Wording of the description, the guide and the settings.

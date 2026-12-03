@@ -160,8 +160,14 @@ export class Views {
   private presentDialog(id: number, spec: DialogSpec): void {
     if (this.logView?.visible && this.logViewport.w >= MIN_OVERLAY.w && this.logViewport.h >= MIN_OVERLAY.h) {
       this.post(this.logView.webview, 'dialog', { id, spec });
+      // A previous dialog left in its own tab has been cancelled by this one: close the tab.
+      const stale = this.dialogPanel;
+      this.dialogPanel = undefined;
+      stale?.dispose();
       return;
     }
+    // A previous dialog may still be drawn over the Log (hidden or too small now): it has been cancelled.
+    this.post(this.logView?.webview, 'dialogGone', undefined);
     if (this.dialogPanel) {
       this.dialogPanel.title = spec.title;
       this.dialogPanel.reveal();

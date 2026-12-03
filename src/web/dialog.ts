@@ -33,8 +33,9 @@ function factList(facts: Fact[]): HTMLElement {
 /**
  * Renders the dialog into `root`. `done` is called once with the result, or undefined when cancelled.
  * `onGuide` opens the guide page of the operation.
+ * Returns a function that retires the dialog without an answer: the host has replaced it with another one.
  */
-export function mountDialog(root: HTMLElement, spec: DialogSpec, done: (res: DialogResult | undefined) => void, onGuide?: (op: string) => void): void {
+export function mountDialog(root: HTMLElement, spec: DialogSpec, done: (res: DialogResult | undefined) => void, onGuide?: (op: string) => void): () => void {
   clear(root);
   const values: Record<string, string | boolean> = {};
   for (const f of spec.fields ?? []) values[f.id] = f.value;
@@ -291,4 +292,9 @@ export function mountDialog(root: HTMLElement, spec: DialogSpec, done: (res: Dia
   const first = dlg.querySelector<HTMLElement>('input[type=text], textarea');
   (first ?? confirmBtn).focus();
   if (first instanceof HTMLInputElement) first.select();
+  return () => {
+    // Nobody waits for this answer any more; its keys must not reach the dialog shown instead.
+    finished = true;
+    document.removeEventListener('keydown', onKey, true);
+  };
 }

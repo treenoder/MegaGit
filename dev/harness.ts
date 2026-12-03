@@ -92,6 +92,7 @@ class HarnessHost implements Host {
   private present(id: number, spec: DialogSpec): void {
     if (connected('log') && logViewport.h >= 430 && logViewport.w >= 520) post('log', 'dialog', { id, spec });
     else {
+      post('log', 'dialogGone', undefined);
       post('shell', 'dialogTab', { title: spec.title });
       post('dialog', 'dialog', { id, spec });
     }

@@ -813,21 +813,34 @@ function renderBranches(): void {
 
 // ------------------------------------------------------------------ dialog overlay
 
+/** Takes the dialog on screen away without an answer: the host shows another one, here or in its own tab. */
+let retireDialog: (() => void) | undefined;
+
 function showDialog(id: number, spec: DialogSpec): void {
   closeMenu();
+  retireDialog?.();
   const overlay = h('div', { class: 'overlay' });
   document.body.append(overlay);
   const prevFocus = document.activeElement as HTMLElement | null;
-  mountDialog(
+  const close = () => {
+    overlay.remove();
+    if (retireDialog === retire) retireDialog = undefined;
+  };
+  const stopKeys = mountDialog(
     overlay,
     spec,
     result => {
-      overlay.remove();
+      close();
       prevFocus?.focus?.();
       void call('dialogResult', { id, result });
     },
     op => action('guide', { ref: op }),
   );
+  const retire = () => {
+    stopKeys();
+    close();
+  };
+  retireDialog = retire;
   overlay.addEventListener('mousedown', e => {
     if (e.target === overlay) (overlay.querySelector('.dlg-foot .btn:not(.primary):not(.link)') as HTMLElement | null)?.click();
   });
@@ -1032,6 +1045,7 @@ export function mountLog(root: HTMLElement): void {
     setFilter(d.filter ?? {});
   });
   on<{ id: number; spec: DialogSpec }>('dialog', d => showDialog(d.id, d.spec));
+  on('dialogGone', () => retireDialog?.());
   on('focusSearch', () => searchInput.focus());
   // Tell the host how much room there is: preview dialogs open here only when they fit.
   let vpTimer: ReturnType<typeof setTimeout> | undefined;

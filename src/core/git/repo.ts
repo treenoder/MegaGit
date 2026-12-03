@@ -162,6 +162,13 @@ export class Repo {
       return { state: 'revert', info };
     }
     if (bisect) return { state: 'bisect', info };
+    // A series of commits stopped on a conflict and the stopped one was committed by hand:
+    // the marker file is gone, but git still has the rest of the series queued and waits for "continue".
+    const queued = /^(pick|revert) ([0-9a-f]+)/.exec(await readText(path.join(g, 'sequencer', 'todo')));
+    if (queued) {
+      info.theirs = queued[2].slice(0, 8);
+      return { state: queued[1] === 'pick' ? 'cherry-pick' : 'revert', info };
+    }
     return { state: 'none', info };
   }
 

@@ -165,8 +165,11 @@ export function refMenu(repo: Repo, ref: Ref, server?: WebRepo): MenuEntry[] {
   if (!ref.current) items.push({ id: 'checkout', label: ref.kind === 'remote' ? t('Checkout (start working on it)') : t('Checkout'), icon: 'arrow-swap', op: 'checkout' });
   items.push({ id: 'newBranchFrom', label: t('New Branch from {0}…', ref.name), icon: 'add', op: 'newBranch' });
   if (!ref.current) {
+    // A branch you are not on can be brought up to date too: it moves forward to the server's commits, the files stay.
+    const canUpdate = ref.kind === 'head' && !!ref.upstream && !ref.gone;
+    if (canUpdate) items.push({ id: 'updateBranch', label: t('Update'), icon: 'repo-pull', op: 'updateBranch', separatorBefore: true });
     items.push(
-      { id: 'merge', label: t('Merge {0} into {1}', ref.name, cur), icon: 'git-merge', op: 'merge', separatorBefore: true },
+      { id: 'merge', label: t('Merge {0} into {1}', ref.name, cur), icon: 'git-merge', op: 'merge', separatorBefore: !canUpdate },
       { id: 'rebase', label: t('Rebase {0} onto {1}', cur, ref.name), icon: 'git-pull-request', op: 'rebase' },
       { id: 'compareLog', label: t('Show Commits That {0} Lacks', cur), icon: 'git-compare', separatorBefore: true },
       { id: 'compareWorking', label: t('Show Diff with My Files'), icon: 'diff' },

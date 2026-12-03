@@ -39,7 +39,7 @@ export function guideGroups(): GuideGroup[] {
 /** Which guide topic explains an operation (for "Learn more" links). */
 export const OP_TOPIC: Record<string, string> = {
   stage: 'save', commit: 'save', amend: 'fix-message', rollback: 'discard', push: 'share', forcePush: 'rejected', fetch: 'get',
-  update: 'get', updateMerge: 'get', updateRebase: 'get', checkout: 'switch', checkoutAll: 'multi', newBranch: 'new-task', renameBranch: 'new-task',
+  update: 'get', updateMerge: 'get', updateRebase: 'get', updateBranch: 'get', checkout: 'switch', checkoutAll: 'multi', newBranch: 'new-task', renameBranch: 'new-task',
   deleteBranch: 'merge', deleteRemoteBranch: 'merge', merge: 'merge', mergeFf: 'merge', rebase: 'keep-fresh', cherryPick: 'cherry', revert: 'revert-pushed',
   reset: 'remove-commits', undoCommit: 'undo-commit', reword: 'fix-message', squash: 'remove-commits', drop: 'remove-commits', stash: 'pause',
   unstash: 'pause', tag: 'tags', checkoutRevision: 'detached', abort: 'conflicts', continueOp: 'conflicts', recover: 'recover', ignore: 'ignore',
@@ -124,13 +124,16 @@ export function guideTopics(): GuideTopic[] {
       group: 'daily',
       title: t("Get teammates' changes (update)"),
       lead: t('Update downloads new commits from the server and brings them into your branch. Do it before starting work and before pushing.'),
-      ops: ['fetch', 'updateMerge', 'updateRebase'],
+      ops: ['fetch', 'updateMerge', 'updateRebase', 'updateBranch'],
       steps: [
         { text: t('Press **Update**. Uncommitted changes are put aside automatically and returned afterwards.'), button: { label: t('Update Project'), action: 'update' } },
         { text: t('The first time, choose how to combine: **Merge** is the safe default; **Rebase** keeps history a straight line.') },
         { text: t('If you and a teammate changed the same lines, you will be asked to resolve a conflict — see "Resolve conflicts".') },
       ],
-      tips: [t('Just curious what is new? **Fetch** downloads the news without touching your files.')],
+      tips: [
+        t('Just curious what is new? **Fetch** downloads the news without touching your files.'),
+        t('Need the latest **main** while you work on another branch? Right-click it in the Log or in Branches → **Update**: it moves forward without switching branches.'),
+      ],
     },
     {
       id: 'see',

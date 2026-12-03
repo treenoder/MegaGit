@@ -95,13 +95,17 @@ export async function cherryPick(app: App, repo: Repo, hashes: string[]): Promis
   if (!res) return;
   const prev = repo.status?.oid ?? undefined;
   const ok = await app.run(t('Cherry-picking…'), repo, async () => {
+    // One command for the whole series: when a commit stops on a conflict, git itself remembers the rest,
+    // so "Continue" picks the remaining commits and "Abort" undoes all of them.
+    const args = ['cherry-pick'];
+    if (res.values.x) args.push('-x');
     for (const h of ordered) {
-      const args = ['cherry-pick'];
-      if (res.values.x) args.push('-x');
-      if ((await repo.parents(h)).length > 1) args.push('-m', '1');
-      args.push(h);
-      await repo.mutate(args);
+      if ((await repo.parents(h)).length > 1) {
+        args.push('-m', '1');
+        break;
+      }
     }
+    await repo.mutate([...args, ...ordered]);
     return true;
   });
   if (ok) app.done(repo, tn(ordered.length, 'Copied {n} commit onto {0}.|Copied {n} commits onto {0}.', cur), prev);

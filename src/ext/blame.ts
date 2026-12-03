@@ -15,14 +15,16 @@ const MAX_INLINE_CHARS = 1_500_000;
 
 function hover(repo: Repo, c: BlameCommit): vscode.MarkdownString {
   const md = new vscode.MarkdownString(undefined, true);
-  md.isTrusted = true;
+  // The text comes from commits written by anyone: only our own link may run a command.
+  md.isTrusted = { enabledCommands: ['megagit.revealCommit'] };
   if (isLocal(c)) {
     md.appendText(t('You changed this line and have not committed it yet.'));
     return md;
   }
   const date = new Date(c.time * 1000);
-  md.appendMarkdown(`**${c.summary.replace(/[\\`*_{}[\]<>]/g, '\\$&')}**\n\n`);
-  md.appendMarkdown(`$(account) ${c.author} · $(calendar) ${date.toLocaleString()} (${ago(c.time)}) · $(git-commit) \`${c.hash.slice(0, 8)}\`\n\n`);
+  const plain = (s: string) => s.replace(/[\\`*_{}[\]<>()#|~$!&]/g, '\\$&');
+  md.appendMarkdown(`**${plain(c.summary)}**\n\n`);
+  md.appendMarkdown(`$(account) ${plain(c.author)} ·$(calendar) ${date.toLocaleString()} (${ago(c.time)}) · $(git-commit) \`${c.hash.slice(0, 8)}\`\n\n`);
   const arg = encodeURIComponent(JSON.stringify([repo.id, c.hash]));
   md.appendMarkdown(`[$(list-tree) ${t('Show this commit in Log')}](command:megagit.revealCommit?${arg})`);
   return md;

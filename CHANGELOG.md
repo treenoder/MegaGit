@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - **Commit message by the AI of your IDE.** The ✨ button in the commit box (command *MegaGit: Write the Commit Message with AI*) writes the message for the ticked changes, following your own rules from `megagit.ai.commitMessagePrompt`. Where the IDE gives extensions a model (VS Code with Copilot) the text appears in the box; where it does not (Cursor), a ready request opens in the agent chat — you send it, the agent saves the message to a file hidden from Git, and MegaGit moves it into the commit box. Nothing is committed for you. `megagit.ai.commitMessageVia` chooses the way, `megagit.ai.model` the model.
 - **Resolve with Agent.** On a merge, rebase or cherry‑pick that stopped on conflicts — a button in the banner and in the menu of a conflicted file. The agent chat opens with a request that names the files, what is being merged into what, which side is which in the markers, and forbids `git add` / `--continue` / `--abort`: you check the result and finish the operation yourself. Your own rules: `megagit.ai.conflictPrompt`. In an IDE without an agent chat the request is copied to the clipboard.

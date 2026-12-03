@@ -10,7 +10,7 @@ type Group = 'conflict' | 'changes' | 'untracked';
 type Tick = 'on' | 'off' | 'partial';
 
 interface Row {
-  type: 'repo' | 'group' | 'dir' | 'file' | 'hunk' | 'hline' | 'more' | 'stashes' | 'stash' | 'clean';
+  type: 'repo' | 'group' | 'dir' | 'file' | 'hunk' | 'hline' | 'more' | 'stashes' | 'stash' | 'clean' | 'loading';
   repo: RepoState;
   key: string;
   depth: number;
@@ -39,11 +39,14 @@ let anchor = -1;
 
 let list: VList;
 let banners: HTMLElement;
+/** A thin running line under the toolbar while Git is reading repositories. */
+let loadbar: HTMLElement;
 let welcomeBox: HTMLElement;
 /** The tutorial is running: the repositories shown are its practice project. */
 let sandbox = false;
 let message: HTMLTextAreaElement;
 let amend: HTMLInputElement;
+let aiBtn: HTMLButtonElement;
 let commitBtn: HTMLButtonElement;
 let pushBtn: HTMLButtonElement;
 let summary: HTMLElement;
@@ -188,7 +191,9 @@ function buildRows(): void {
       ['changes', t('Changes'), files.filter(f => f.kind === 'tracked')],
       ['untracked', t('Unversioned Files'), files.filter(f => f.kind === 'untracked')],
     ];
-    if (!files.length) out.push({ type: 'clean', repo, key: repoKey + '/clean', depth: 1, label: '' });
+    // Not read yet is not the same as "no changes": say which one it is.
+    if (!st) out.push({ type: 'loading', repo, key: repoKey + '/loading', depth: 1, label: '' });
+    else if (!files.length) out.push({ type: 'clean', repo, key: repoKey + '/clean', depth: 1, label: '' });
     for (const [group, label, list0] of groups) {
       if (!list0.length) continue;
       const gKey = `${repoKey}/${group}`;
@@ -221,6 +226,9 @@ function refresh(): void {
   buildRows();
   if (focus >= rows.length) focus = rows.length - 1;
   list.setCount(rows.length);
+  const reading = states.filter(r => r.busy).length;
+  loadbar.classList.toggle('on', reading > 0);
+  loadbar.title = reading ? tn(reading, 'Git is reading {n} repository…|Git is reading {n} repositories…') : '';
   renderBanners();
   updateSummary();
   renderToolbar();
@@ -273,6 +281,7 @@ function fileMenu(x: number, y: number, row: Row): void {
     items.push(
       { label: t('Accept Version from "{0}"', s.ours), icon: 'arrow-left', hint: t('Accept Version from "{0}"', s.ours) + '\n' + t('Keeps this side for the whole file and discards the other side\'s changes in it.'), run: () => action('acceptOurs', { repo: id, files: conflicts }) },
       { label: t('Accept Version from "{0}"', s.theirs), icon: 'arrow-right', hint: t('Accept Version from "{0}"', s.theirs) + '\n' + t('Keeps this side for the whole file and discards the other side\'s changes in it.'), run: () => action('acceptTheirs', { repo: id, files: conflicts }) },
+      { label: t('Resolve with Agent'), icon: 'sparkle', hint: t('Resolve with Agent') + '\n' + t('Puts a request to resolve these files into the chat of your IDE\'s AI agent. You send it and check the result.'), run: () => action('agentResolve', { repo: id, files: conflicts }) },
       { label: t('Mark as Resolved'), icon: 'check', hint: t('Mark as Resolved') + '\n' + t('Use after you fixed the file by hand and removed the <<<<<<< ======= >>>>>>> markers.'), run: () => action('markResolved', { repo: id, files: conflicts }) },
       { separator: true },
     );
@@ -392,7 +401,7 @@ function renderRow(i: number): HTMLElement {
   el.style.paddingLeft = 4 + row.depth * 14 + 'px';
   switch (row.type) {
     case 'repo': {
-      const branch = st?.head ?? (st?.oid ? st.oid.slice(0, 8) : t('no commits yet'));
+      const branch = !st ? '…' : st.head ?? (st.oid ? st.oid.slice(0, 8) : t('no commits yet'));
       const branchTip = st?.head
         ? t('Current branch: {0}', st.head) + '\n' + (st.upstream ? t('Connected to {0} on the server.', st.upstream) : t('Not on the server yet: the first Push will publish it.')) + ' ' + t('Click to switch or manage branches.')
         : t('Not on a branch (detached HEAD)\nYou are looking at a specific commit. Click to checkout a branch.');
@@ -403,6 +412,19 @@ function renderRow(i: number): HTMLElement {
         h('span', { class: 'r-name', title: repo.info.root }, row.label),
         h('span', { class: 'branch-chip' + (st?.detached ? ' detached' : ''), 'data-tip': branchTip, role: 'button', onclick: (e: Event) => { e.stopPropagation(); void call('command', { id: 'megagit.branches', args: [repo.info.id] }); } }, icon('git-branch'), branch),
       );
+      if (repo.busy)
+        el.append(
+          h(
+            'span',
+            {
+              class: 'busy',
+              'data-tip': repo.stale
+                ? t('Updating…\nThese changes are remembered from your last session. Git is reading the repository again; the list corrects itself in a moment.')
+                : t('Updating…\nGit is reading this repository. The list corrects itself in a moment.'),
+            },
+            icon('loading', 'spin'),
+          ),
+        );
       if (st?.ahead) el.append(h('span', { class: 'sync ahead', 'data-tip': tn(st.ahead, '{n} commit to push\nIt exists only on this computer. Press Push to upload it.|{n} commits to push\nThey exist only on this computer. Press Push to upload them.') }, '↑' + st.ahead));
       if (st?.behind) el.append(h('span', { class: 'sync behind', 'data-tip': tn(st.behind, '{n} new commit on the server\nPress Update to get it.|{n} new commits on the server\nPress Update to get them.') }, '↓' + st.behind));
       el.append(h('span', { class: 'spacer' }), h('span', { class: 'count' }, row.count ? String(row.count) : ''), rowAction('ellipsis', t('Repository actions'), e => repoMenu(e.currentTarget as HTMLElement, repo)));
@@ -463,6 +485,10 @@ function renderRow(i: number): HTMLElement {
       el.classList.add(row.sign === '+' ? 'hl-add' : row.sign === '-' ? 'hl-del' : 'hl-more');
       el.title = row.sign === '…' ? '' : row.label;
       el.append(h('span', { class: 'hl-sign' }, row.sign === '-' ? '−' : row.sign === '+' ? '+' : ''), h('span', { class: 'hl-text' }, row.label.replace(/\t/g, '  ') || ' '));
+      break;
+    case 'loading':
+      if (repo.busy) el.append(icon('loading', 'spin dim'), h('span', { class: 'dim' }, t('Reading changes…')));
+      else el.append(icon('warning', 'dim'), h('span', { class: 'dim' }, t('Git did not answer for this repository. Press Refresh to try again.')));
       break;
     case 'clean':
       el.append(icon('pass', 'dim'), h('span', { class: 'dim' }, t('No changes — everything is committed')));
@@ -561,6 +587,15 @@ function renderBanners(): void {
     const btns = h('div', { class: 'banner-actions' });
     if (st.state !== 'bisect') btns.append(button({ label: t('Continue'), icon: 'debug-continue', cls: conflicts ? '' : 'primary', op: 'continueOp', onclick: () => action('continue', { repo: id }) }));
     if (st.state === 'rebase' || st.state === 'cherry-pick') btns.append(button({ label: t('Skip'), icon: 'debug-step-over', tip: t('Skip this commit\nLeaves out the commit that caused the conflict and continues with the next one.'), onclick: () => action('skip', { repo: id }) }));
+    if (conflicts && !sandbox)
+      btns.append(
+        button({
+          label: t('Resolve with Agent'),
+          icon: 'sparkle',
+          tip: t('Resolve with Agent\nPuts a request into the chat of your IDE\'s AI agent: which operation stopped, which files clash and what to keep. You send it, the agent edits the files, you check the result and press Continue. Nothing is staged or committed for you.'),
+          onclick: () => action('agentResolve', { repo: id }),
+        }),
+      );
     btns.append(button({ label: t('Abort'), icon: 'debug-stop', op: 'abort', onclick: () => action('abort', { repo: id }) }));
     btns.append(button({ label: t('Help'), icon: 'question', cls: 'link', onclick: () => action('guide', { ref: 'conflicts' }) }));
     box.append(btns);
@@ -636,7 +671,7 @@ async function doCommit(push: boolean): Promise<void> {
 
 function autoGrow(): void {
   message.style.height = 'auto';
-  message.style.height = Math.min(220, Math.max(62, message.scrollHeight + 2)) + 'px';
+  message.style.height = Math.min(220, Math.max(74, message.scrollHeight + 2)) + 'px';
 }
 
 function renderWelcome(show: boolean): void {
@@ -670,6 +705,8 @@ function applyInit(init: CommitInit): void {
   document.body.classList.toggle('multi', multi());
   document.body.classList.toggle('no-repo', !states.length);
   sandbox = init.tutorial;
+  // The tutorial teaches writing messages by hand, and its sandbox is outside the workspace the agent works in.
+  aiBtn.classList.toggle('hidden', sandbox);
   renderWelcome(init.welcome && states.length > 0);
   refresh();
   renderEmpty();
@@ -698,6 +735,7 @@ function renderEmpty(): void {
 export function mountCommit(root: HTMLElement): void {
   toolbar = h('div', { class: 'toolbar' });
   banners = h('div', { class: 'banners' });
+  loadbar = h('div', { class: 'loadbar', role: 'progressbar' });
   welcomeBox = h('div', { class: 'welcome hidden' });
   emptyBox = h('div', { class: 'empty hidden' });
   list = new VList(ROW, renderRow, 'changes');
@@ -813,13 +851,31 @@ export function mountCommit(root: HTMLElement): void {
       showMenu(r.right, r.top - Math.min(15, items.length) * 26 - 12, items, true);
     },
   });
+  // The AI of the IDE writes the message: at once where the IDE has a model for extensions, through the agent chat elsewhere.
+  aiBtn = button({
+    icon: 'sparkle',
+    cls: 'ghost',
+    tip: t('Write the message with AI\nThe AI of your IDE describes the ticked changes, following your rules from the settings. Where the IDE only has an agent chat, the request opens there for you to send. Anything you already typed is passed on as notes.'),
+    onclick: async () => {
+      if (aiBtn.disabled) return;
+      aiBtn.disabled = true;
+      aiBtn.firstElementChild!.className = 'codicon codicon-loading spin';
+      try {
+        await call('generateMessage', { draft: message.value });
+      } finally {
+        aiBtn.disabled = false;
+        aiBtn.firstElementChild!.className = 'codicon codicon-sparkle';
+      }
+    },
+  });
   const optionsBtn = button({
     icon: 'settings-gear',
     cls: 'ghost',
     tip: t('Commit options'),
     onclick: e => {
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      showMenu(r.right, r.top - 70, [
+      showMenu(r.right, r.top - 96, [
+        { label: t('AI: rules for commit messages…'), icon: 'sparkle', run: () => call('command', { id: 'workbench.action.openSettings', args: ['megagit.ai'] }), hint: t('AI: rules for commit messages') + '\n' + t('Opens the settings with the prompt the AI follows when it writes a commit message: structure, language, prefixes.') },
         { label: t('Sign-off (add "Signed-off-by" line)'), checked: options.signoff, run: () => (options.signoff = !options.signoff), hint: t('Sign-off') + '\n' + t('Some projects require this line as a statement that you have the right to submit the code.') },
         { label: t('Skip commit checks (hooks)'), checked: options.noVerify, run: () => (options.noVerify = !options.noVerify), hint: t('Skip commit checks') + '\n' + t('Projects may run automatic checks (linters, tests) before each commit. Skip them only if you know why.') },
       ], true);
@@ -828,12 +884,12 @@ export function mountCommit(root: HTMLElement): void {
   const box = h(
     'div',
     { class: 'commit-box' },
-    h('div', { class: 'msg-wrap' }, message, h('div', { class: 'msg-tools' }, historyBtn, optionsBtn)),
+    h('div', { class: 'msg-wrap' }, message, h('div', { class: 'msg-tools' }, aiBtn, historyBtn, optionsBtn)),
     h('div', { class: 'commit-opts' }, h('label', { class: 'amend', for: 'amend', 'data-op': 'amend' }, amend, t('Amend')), summary),
     h('div', { class: 'commit-btns' }, commitBtn, pushBtn),
   );
   root.className = 'commit';
-  root.append(toolbar, welcomeBox, banners, list.el, emptyBox, box);
+  root.append(toolbar, loadbar, welcomeBox, banners, list.el, emptyBox, box);
   autoGrow();
 
   on<CommitInit>('init', applyInit);
@@ -856,6 +912,12 @@ export function mountCommit(root: HTMLElement): void {
       openFiles.delete(k);
       hunkCache.delete(k);
     }
+    refresh();
+  });
+  on<{ id: number; busy: boolean }>('busy', b => {
+    const repo = states.find(r => r.info.id === b.id);
+    if (!repo || repo.busy === b.busy) return;
+    repo.busy = b.busy;
     refresh();
   });
   on<string>('message', m => {

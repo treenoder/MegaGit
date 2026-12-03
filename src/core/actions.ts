@@ -1,4 +1,5 @@
 // Single entry point for user actions coming from webviews, menus and the command palette.
+import { resolveWithAgent } from './ai';
 import { App } from './app';
 import { toHeadLines } from './git/hunks';
 import { parseNameStatus } from './git/parse';
@@ -55,7 +56,7 @@ async function dispatch(app: App, id: string, ctx: ActionContext): Promise<void>
   if (!repo) {
     // Prefer the repository that is in the middle of an operation for continue/abort/skip.
     const busy = app.repos.repos.filter(r => r.status && r.status.state !== 'none');
-    const candidates = ['continue', 'abort', 'skip'].includes(id) && busy.length ? busy : app.repos.repos;
+    const candidates = ['continue', 'abort', 'skip', 'agentResolve'].includes(id) && busy.length ? busy : app.repos.repos;
     repo = await app.pickRepo(actionTitle(id), candidates);
     if (!repo) return;
   }
@@ -112,6 +113,7 @@ async function dispatch(app: App, id: string, ctx: ActionContext): Promise<void>
     case 'acceptOurs': return files.acceptSide(app, repo, fl.map(f => f.path), 'ours');
     case 'acceptTheirs': return files.acceptSide(app, repo, fl.map(f => f.path), 'theirs');
     case 'markResolved': return files.markResolved(app, repo, fl.map(f => f.path));
+    case 'agentResolve': return resolveWithAgent(app, repo, fl.map(f => f.path));
     case 'openMerge': return fl[0] ? files.openMerge(app, repo, fl[0].path) : undefined;
     case 'history': {
       const p = ctx.path ?? (fl[0] ? repo.abs(fl[0].path) : undefined);
@@ -161,6 +163,7 @@ function actionTitle(id: string): string {
     case 'createPullRequest': return t('Create pull request');
     case 'interactiveRebase': return t('Rework commits');
     case 'worktrees': return t('Worktrees');
+    case 'agentResolve': return t('Resolve conflicts with the agent');
     case 'openOnServer': return t('Open on server');
     case 'moveToNewBranch': return t('Move commits to a new branch');
     default: return 'MegaGit';

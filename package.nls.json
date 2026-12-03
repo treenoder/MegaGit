@@ -78,5 +78,15 @@
   "cmd.fileFromBranch": "Get This File from Branch or Tag…",
   "cmd.lineHistory": "Show History of Selected Lines",
   "cmd.interactiveRebase": "Rework Unpushed Commits (Interactive Rebase)…",
-  "cmd.worktrees": "Worktrees (Extra Folders for Branches)…"
+  "cmd.worktrees": "Worktrees (Extra Folders for Branches)…",
+  "cmd.generateMessage": "Write the Commit Message with AI",
+  "cmd.resolveWithAgent": "Resolve Conflicts with the AI Agent…",
+  "cmd.toggleHunkAt": "Tick / Untick the Change at the Cursor for the Commit",
+  "cfg.ai.commitMessagePrompt": "Rules the AI follows when it writes a commit message (the sparkle button next to the message box): structure, language, prefixes such as `feat:` / `fix:`, ticket numbers. Plain text, in any language. Clear the field to get the built-in rules back.",
+  "cfg.ai.commitMessageVia": "Who writes the commit message.",
+  "cfg.ai.commitMessageVia.auto": "A language model of the IDE when it gives one to extensions (VS Code with Copilot): the message appears in a few seconds. Otherwise the agent chat (Cursor, Antigravity).",
+  "cfg.ai.commitMessageVia.model": "Only a language model asked directly. The changes are sent to it as text.",
+  "cfg.ai.commitMessageVia.agent": "Always the agent chat of the IDE: the request opens there, you send it, the agent looks at the changes itself and the message comes back into the commit box.",
+  "cfg.ai.model": "Which language model to ask directly, when the IDE offers several: a part of its name, for example \"mini\" or \"claude\". Empty: the first one offered.",
+  "cfg.ai.conflictPrompt": "Your own instructions added to the request \"Resolve with Agent\", for example: \"prefer the incoming side in generated files\", \"run the tests after resolving\"."
 }

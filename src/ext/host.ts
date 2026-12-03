@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { LogFilter } from '../core/git/types';
 import { DialogResult, DialogSpec, DiffRequest, Host, NotifyAction, PickItem } from '../core/host';
 import { t } from '../core/i18n';
+import { askModel, sendToAgent } from './agent';
 import { revUri, sideUri } from './content';
 import type { Views } from './webviews';
 
@@ -181,6 +182,13 @@ export class VsHost implements Host {
   }
   setSetting(key: string, value: unknown): void {
     void vscode.workspace.getConfiguration('megagit').update(key, value, vscode.ConfigurationTarget.Global);
+  }
+
+  askModel(prompt: string): Promise<string | undefined> {
+    return askModel(prompt, this.setting<string>('ai.model') || '', t('MegaGit sends the changes you are about to commit to write a commit message for them.'));
+  }
+  sendToAgent(prompt: string): Promise<'chat' | 'clipboard'> {
+    return sendToAgent(prompt);
   }
 
   async trash(paths: string[]): Promise<void> {

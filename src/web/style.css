@@ -256,6 +256,11 @@ body.multi .c-repo { display: block; }
 /* ================= COMMIT ================= */
 .commit .toolbar { flex-wrap: wrap; }
 .banners:empty { display: none; }
+/* The list of changes is never squeezed out: the welcome card gives way first and scrolls, then the banners. */
+.vlist.changes { flex: 1 1 0; min-height: 92px; }
+.welcome { flex: 0 100 auto; min-height: 0; overflow-y: auto; }
+.welcome > * { flex: none; }
+.banners { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .banner { margin: 6px; padding: 8px 10px; border-radius: 5px; border: 1px solid var(--mg-warn); background: color-mix(in srgb, var(--mg-warn) 10%, transparent); user-select: text; }
 .banner.ok { border-color: var(--mg-ok); background: color-mix(in srgb, var(--mg-ok) 10%, transparent); }
 .banner-title { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
@@ -293,7 +298,7 @@ body.multi .c-repo { display: block; }
 .commit-box { flex: none; border-top: 1px solid var(--mg-border); padding: 6px; display: flex; flex-direction: column; gap: 5px; }
 body.no-repo .commit-box, body.no-repo .commit .toolbar, body.no-repo .changes { display: none; }
 .msg-wrap { position: relative; }
-.message { resize: none; min-height: 62px; display: block; padding-right: 26px; font-family: var(--vscode-editor-font-family, inherit); font-size: var(--vscode-editor-font-size, inherit); line-height: 1.35; }
+.message { resize: none; min-height: 74px; display: block; padding-right: 26px; font-family: var(--vscode-editor-font-family, inherit); font-size: var(--vscode-editor-font-size, inherit); line-height: 1.35; }
 .msg-tools { position: absolute; right: 3px; top: 3px; display: flex; flex-direction: column; gap: 1px; }
 .commit-opts { display: flex; align-items: center; gap: 10px; min-height: 18px; }
 .amend { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; flex: none; }
@@ -543,3 +548,13 @@ svg.dg { display: block; max-width: 100%; height: auto; }
 .todo-fixup .todo-subject { opacity: 0.6; }
 .todo-reword .todo-subject { opacity: 0.6; font-style: italic; }
 .todo-hint { display: block; margin-top: 4px; opacity: 0.7; }
+
+/* Loading: the page before its script runs, and repositories being read by Git. */
+.boot { display: flex; justify-content: center; padding: 28px 0; opacity: 0.55; }
+.loadbar { height: 2px; flex: none; overflow: hidden; position: relative; opacity: 0; transition: opacity 0.15s; }
+/* Shown only when reading takes a noticeable time: a quick refresh must not blink. */
+.loadbar.on { opacity: 1; transition-delay: 0.3s; }
+.loadbar.on::after { content: ''; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--vscode-progressBar-background, var(--mg-accent)); animation: mg-load 1.1s linear infinite; }
+@keyframes mg-load { from { left: -30%; } to { left: 100%; } }
+.row .busy { display: inline-flex; flex: none; opacity: 0; animation: mg-appear 0.15s 0.3s forwards; }
+@keyframes mg-appear { to { opacity: 0.8; } }

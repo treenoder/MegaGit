@@ -184,4 +184,14 @@ export interface Host {
   setSetting(key: string, value: unknown): void;
   /** Moves files to the OS trash. */
   trash(paths: string[]): Promise<void>;
+  /**
+   * Asks a language model of the IDE directly and returns its answer.
+   * Resolves undefined when this IDE gives extensions no model (then only the agent chat is left).
+   */
+  askModel(prompt: string): Promise<string | undefined>;
+  /**
+   * Puts a prompt into the chat of the IDE's AI agent; the user reads it and sends it.
+   * 'chat': it is in the chat input. 'clipboard': this IDE has no way in, the prompt was copied for pasting.
+   */
+  sendToAgent(prompt: string): Promise<'chat' | 'clipboard'>;
 }

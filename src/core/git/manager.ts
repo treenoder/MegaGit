@@ -1,8 +1,9 @@
 import { promises as fs } from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { Git } from './exec';
 import { Repo } from './repo';
-import { RepoInfo } from './types';
+import { RepoInfo, RepoStatus } from './types';
 
 const SKIP_DIRS = new Set([
   'node_modules', 'bower_components', 'dist', 'build', 'out', 'target', 'vendor', 'venv', '__pycache__',
@@ -119,10 +120,48 @@ export class Emitter<T> {
   }
 }
 
+/** Where the last known statuses are kept between sessions, so a window that has just opened has something to show at once. */
+export interface StatusCache {
+  load(): Record<string, RepoStatus>;
+  save(all: Record<string, RepoStatus>): void;
+}
+
 export interface ManagerOptions {
   untracked: () => string;
   /** Returns true when some MegaGit UI is on screen; background refreshes are skipped otherwise. */
   active: () => boolean;
+  /** At most this many git processes read repositories in the background at once. */
+  parallel?: number;
+  cache?: StatusCache;
+}
+
+/** Files per repository kept in the cache: enough for a first look, small enough to store. */
+const CACHE_FILES = 500;
+
+/**
+ * Runs at most `limit` jobs at once; urgent jobs (0) go before the rest (1).
+ * A project with dozens of repositories would otherwise start a hundred git processes at the same moment.
+ */
+class Pool {
+  private readonly queues: (() => void)[][] = [[], []];
+  private live = 0;
+  constructor(private readonly limit: number) {}
+
+  run<T>(priority: 0 | 1, job: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const start = () => {
+        this.live++;
+        job()
+          .then(resolve, reject)
+          .finally(() => {
+            this.live--;
+            (this.queues[0].shift() ?? this.queues[1].shift())?.();
+          });
+      };
+      if (this.live < this.limit) start();
+      else this.queues[priority].push(start);
+    });
+  }
 }
 
 /** Keeps the list of repositories and their cached status/refs fresh, coalescing refresh requests. */
@@ -131,6 +170,15 @@ export class RepoManager {
   readonly onRepos = new Emitter<void>();
   readonly onStatus = new Emitter<Repo>();
   readonly onRefs = new Emitter<Repo>();
+  /** A repository started or finished being read: views show "updating" meanwhile. */
+  readonly onBusy = new Emitter<Repo>();
+  /** Counters for diagnostics. */
+  readonly stats = { scans: 0, reloads: 0, statuses: 0 };
+  private readonly pool: Pool;
+  private busy = new Map<string, number>();
+  /** Repositories whose status was read in this session (the others show what the cache remembers). */
+  private fresh = new Set<string>();
+  private saveTimer?: ReturnType<typeof setTimeout>;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private running = new Map<string, Promise<void>>();
   private again = new Set<string>();
@@ -140,13 +188,28 @@ export class RepoManager {
   constructor(
     readonly git: Git,
     private readonly opts: ManagerOptions,
-  ) {}
+  ) {
+    this.pool = new Pool(opts.parallel ?? Math.max(2, Math.min(6, os.cpus().length - 1)));
+  }
 
-  /** `walkUp`: also accept a repository that contains the folder (off for the tutorial sandbox). */
-  async discover(folders: string[], depth: number, ignored: string[] = [], walkUp = true): Promise<void> {
-    this.folders = folders.map(norm);
+  /**
+   * `walkUp`: also accept a repository that contains the folder (off for the tutorial sandbox).
+   * `onlyIfChanged`: a routine re-scan (a file watcher saw a `.git` appear or go) — when the same repositories
+   * are found, nothing is re-read and no view is rebuilt.
+   */
+  async discover(folders: string[], depth: number, ignored: string[] = [], walkUp = true, onlyIfChanged = false): Promise<void> {
     const found = await discoverRepos(folders, depth, ignored, undefined, walkUp);
+    this.stats.scans++;
+    const same =
+      onlyIfChanged &&
+      folders.map(norm).join('\n') === this.folders.join('\n') &&
+      found.length === this.repos.length &&
+      found.every((f, i) => this.repos[i].root === f.root && this.repos[i].gitDir === f.gitDir && this.repos[i].commonDir === f.commonDir && this.repos[i].info.kind === f.kind);
+    if (same) return;
+    this.stats.reloads++;
+    this.folders = folders.map(norm);
     const old = new Map(this.repos.map(r => [r.root, r]));
+    const cached = this.opts.cache?.load() ?? {};
     const base = this.folders;
     this.repos = found.map((f, i) => {
       const prev = old.get(f.root);
@@ -157,9 +220,14 @@ export class RepoManager {
       if (prev) {
         repo.status = prev.status;
         repo.refs = prev.refs;
+      } else if (cached[f.root]) {
+        // What was here when the window was last open: shown at once and replaced as soon as git answers.
+        repo.status = cached[f.root];
+        this.fresh.delete(f.root);
       }
       return repo;
     });
+    for (const root of [...this.fresh]) if (!this.repos.some(r => r.root === root)) this.fresh.delete(root);
     // Disambiguate equal folder names.
     const names = new Map<string, number>();
     for (const r of this.repos) names.set(r.info.name, (names.get(r.info.name) ?? 0) + 1);
@@ -191,6 +259,50 @@ export class RepoManager {
     await Promise.all(this.repos.map(r => this.refreshNow(r, true)));
   }
 
+  /** Are the changed files of the repository being read right now? */
+  isBusy(repo: Repo): boolean {
+    return (this.busy.get(repo.root) ?? 0) > 0;
+  }
+  /** The status shown comes from the last session and has not been confirmed by git yet. */
+  isStale(repo: Repo): boolean {
+    return !!repo.status && !this.fresh.has(repo.root);
+  }
+  /** Resolves once the status of the repository has been read in this session. Actions wait for it: they must not rely on remembered data. */
+  ready(repo: Repo): Promise<void> {
+    if (this.fresh.has(repo.root)) return Promise.resolve();
+    return this.running.get(repo.root + '|r') ?? this.running.get(repo.root + '|s') ?? this.refreshNow(repo, false);
+  }
+
+  private setBusy(repo: Repo, delta: number): void {
+    const before = this.busy.get(repo.root) ?? 0;
+    const after = Math.max(0, before + delta);
+    if (after) this.busy.set(repo.root, after);
+    else this.busy.delete(repo.root);
+    if (!before !== !after) this.onBusy.fire(repo);
+  }
+
+  /** Remembers the statuses for the next session (a moment after the last change, not on every one). */
+  private saveSoon(): void {
+    if (!this.opts.cache || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => this.saveCache(), 2000);
+    (this.saveTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** Writes the remembered statuses now, if any changed since the last time. */
+  saveCache(): void {
+    if (!this.saveTimer) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    const all: Record<string, RepoStatus> = {};
+    for (const r of this.repos) {
+      const st = r.status;
+      // Only what git itself said in this session is worth remembering.
+      if (!st || !this.fresh.has(r.root)) continue;
+      all[r.root] = st.files.length > CACHE_FILES ? { ...st, files: st.files.slice(0, CACHE_FILES), truncated: st.truncated + st.files.length - CACHE_FILES } : st;
+    }
+    this.opts.cache?.save(all);
+  }
+
   /** Refreshes status (and refs when `refs` is set) right now; concurrent calls are coalesced. */
   refreshNow(repo: Repo, refs: boolean): Promise<void> {
     const key = repo.root + (refs ? '|r' : '|s');
@@ -199,16 +311,44 @@ export class RepoManager {
       this.again.add(key);
       return cur;
     }
+    // Changed files are what the user is waiting for, so every status goes before any list of branches.
+    // "Busy" means the changed files are being read (or wait for their turn); branches arriving later do not count.
+    const status = () => {
+      this.setBusy(repo, 1);
+      return this.pool
+        .run(0, () => repo.loadStatus(this.opts.untracked()))
+        .catch(() => undefined)
+        .then(() => {
+          this.stats.statuses++;
+          this.fresh.add(repo.root);
+          this.saveSoon();
+          this.setBusy(repo, -1);
+        });
+    };
+    const loadRefs = () => this.pool.run(1, () => repo.loadRefs()).catch(() => undefined);
+    /** The names of the two sides of a merge or rebase are looked up among the branches: read the state again with them. */
+    const inOperation = () => !!repo.status && repo.status.state !== 'none';
     const p = (async () => {
       try {
         do {
           this.again.delete(key);
-          if (refs) {
-            await repo.loadRefs().catch(() => undefined);
+          if (!refs) {
+            await status();
+            this.onStatus.fire(repo);
+          } else if (!this.fresh.has(repo.root)) {
+            // First look at this repository: its changes are shown the moment they are known, the branches follow.
+            await status();
+            this.onStatus.fire(repo);
+            await loadRefs();
             this.onRefs.fire(repo);
+            if (inOperation()) await status();
+            this.onStatus.fire(repo);
+          } else {
+            await Promise.all([status(), loadRefs()]);
+            if (inOperation()) await status();
+            this.onRefs.fire(repo);
+            this.onStatus.fire(repo);
           }
-          await repo.loadStatus(this.opts.untracked()).catch(() => undefined);
-          this.onStatus.fire(repo);
         } while (this.again.has(key));
       } finally {
         this.running.delete(key);
@@ -272,5 +412,6 @@ export class RepoManager {
   dispose(): void {
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
+    this.saveCache(); // the window is closing: keep what is known for the next one
   }
 }

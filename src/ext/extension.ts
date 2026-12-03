@@ -3,6 +3,7 @@ import { mkdirSync } from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { runAction } from '../core/actions';
+import { generateMessage, stopWaiting } from '../core/ai';
 import { AutoFetch } from '../core/autofetch';
 import { App } from '../core/app';
 import { repoSummary, showBranches } from '../core/branches';
@@ -12,6 +13,7 @@ import { setLang, t, tn } from '../core/i18n';
 import { hooks, initRepo, stateName } from '../core/ops/misc';
 import { Tutorial } from '../core/tutorial/engine';
 import { debounce } from '../core/util';
+import { agentDoor } from './agent';
 import { startAskpass } from './askpass';
 import { registerBlame } from './blame';
 import { SCHEME as CONTENT_SCHEME, registerContent } from './content';
@@ -70,17 +72,24 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     tutorial?.active
       ? app.repos.discover(folders(), 3, [], false)
       : app.repos.discover(folders(), config().get<number>('scanDepth') ?? 3, config().get<string[]>('ignoredRepositories') ?? []);
-  const rediscover = debounce(() => void discover(), 800);
+  /** A routine look around (a `.git` appeared or went, folders changed): repositories are re-read only when the set changed. */
+  const rescan = () =>
+    tutorial?.active
+      ? app.repos.discover(folders(), 3, [], false, true)
+      : app.repos.discover(folders(), config().get<number>('scanDepth') ?? 3, config().get<string[]>('ignoredRepositories') ?? [], true, true);
+  const rediscover = debounce(() => void rescan(), 800);
   hooks.rediscover = discover;
 
   // Working files: one workspace-wide watcher. Git internals: one watcher per repository (they are often excluded from the workspace one).
   const workWatcher = vscode.workspace.createFileSystemWatcher('**');
-  const onFs = (uri: vscode.Uri) => {
+  /** `changed`: the entry was modified, not created or deleted. A `.git` folder is "modified" by every git command, which says nothing about new repositories. */
+  const onFs = (uri: vscode.Uri, changed = false) => {
     if (uri.scheme !== 'file') return;
-    if (/[\\/]\.git$/.test(uri.fsPath)) rediscover();
-    else app.repos.fsEvent(uri.fsPath);
+    if (/[\\/]\.git$/.test(uri.fsPath)) {
+      if (!changed) rediscover();
+    } else app.repos.fsEvent(uri.fsPath);
   };
-  ctx.subscriptions.push(workWatcher, workWatcher.onDidChange(onFs), workWatcher.onDidCreate(onFs), workWatcher.onDidDelete(onFs));
+  ctx.subscriptions.push(workWatcher, workWatcher.onDidChange(uri => onFs(uri, true)), workWatcher.onDidCreate(uri => onFs(uri)), workWatcher.onDidDelete(uri => onFs(uri)));
   let gitWatchers: vscode.Disposable[] = [];
   const watchGitDirs = () => {
     gitWatchers.forEach(d => d.dispose());
@@ -133,7 +142,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     try {
       mkdirSync(tutorial.root, { recursive: true });
       const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(tutorial.root), '**'));
-      sandboxWatcher = [w, w.onDidChange(onFs), w.onDidCreate(onFs), w.onDidDelete(onFs)];
+      sandboxWatcher = [w, w.onDidChange(uri => onFs(uri, true)), w.onDidCreate(uri => onFs(uri)), w.onDidDelete(uri => onFs(uri))];
     } catch (e) {
       console.error('MegaGit: the tutorial sandbox is not watched', e); // the tutorial polls as well
     }
@@ -285,7 +294,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   });
   cmd('megagit.showOutput', () => out.show());
   // Diagnostics (not shown in the palette): what MegaGit sees right now.
-  cmd('megagit.debugState', () => ({
+  cmd('megagit.debugState', async () => ({
     repos: app.repos.repos.map(r => ({ name: r.name, kind: r.info.kind, head: r.status?.head, files: r.status?.files.length, refs: r.refs.length })),
     served: views.served,
     tutorial: tutorial?.state(),
@@ -297,6 +306,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     lang: config().get<string>('language'),
     sample: t('Commit and Push…'),
     hunkMarks: hunkMarks(),
+    agent: await agentDoor(),
+    load: { ...app.repos.stats, busy: app.repos.repos.filter(r => app.repos.isBusy(r)).length, stale: app.repos.repos.filter(r => app.repos.isStale(r)).length },
   }));
   cmd('megagit.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:megagit.megagit'));
   cmd('megagit.revealCommit', (repo: number, hash: string) => views.showLog({ repos: [repo] }, { repo, hash }));
@@ -365,6 +376,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   cmd('megagit.openOnServer', onServer('openOnServer'));
   cmd('megagit.copyServerLink', onServer('copyServerLink'));
   cmd('megagit.createPullRequest', (repo?: number) => runAction(app, 'createPullRequest', { repo: typeof repo === 'number' ? repo : currentRepo()?.id }));
+  // AI of the IDE: the commit message and the conflicts.
+  cmd('megagit.generateMessage', () => {
+    views.showCommit();
+    return generateMessage(app).catch(e => app.fail(e));
+  });
+  cmd('megagit.resolveWithAgent', (repo?: number) => runAction(app, 'agentResolve', { repo: typeof repo === 'number' ? repo : undefined }));
+  ctx.subscriptions.push({ dispose: stopWaiting });
   cmd('megagit.moveToNewBranch', (repo?: number) => runAction(app, 'moveToNewBranch', { repo: typeof repo === 'number' ? repo : undefined }));
 
   // ------------------------------------------------------------------ start

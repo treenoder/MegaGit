@@ -8,7 +8,7 @@ import { AutoFetch } from '../src/core/autofetch';
 import { refMenu } from '../src/core/branches';
 import { blameFile, lineNote } from '../src/core/git/blame';
 import { GitError } from '../src/core/git/exec';
-import { fileHunks, parseHunks, tickedLines, toHeadLines, toggleHunk } from '../src/core/git/hunks';
+import { Hunk, fileHunks, hunkBlocks, parseHunks, toHeadLines, toggleHunk } from '../src/core/git/hunks';
 import { LogFilter } from '../src/core/git/types';
 import { LogSession } from '../src/core/views/log';
 import { predictConflicts } from '../src/core/git/predict';
@@ -26,6 +26,9 @@ const lines = (n: number, change: Record<number, string> = {}) =>
   Array.from({ length: n }, (_, i) => change[i + 1] ?? `line ${i + 1}`).join('\n') + '\n';
 
 // ------------------------------------------------------------------ partial commit
+
+/** Lines of the ticked blocks on one side of the diff, as 0-based [first, last]. */
+const tickedLines = (hunks: Hunk[], side: 'working' | 'head', lineCount: number) => hunkBlocks(hunks, side, lineCount).filter(b => b.staged).map(b => [b.first, b.last]);
 
 test('partial commit: parse a zero-context diff into blocks', () => {
   const diff = ['diff --git a/a.txt b/a.txt', 'index 1..2 100644', '--- a/a.txt', '+++ b/a.txt', '@@ -2 +2 @@', '-old', '+new', '@@ -9,0 +10,2 @@ ctx', '+x', '+y', ''].join('\n');
@@ -126,6 +129,15 @@ test('partial commit: ticked blocks are located on both sides of the diff', asyn
   hunks = await fileHunks(repo, 'b.txt');
   assert.deepEqual(tickedLines(hunks, 'working', 3), []);
   assert.deepEqual(tickedLines(hunks, 'head', 3), [[1, 1]]);
+  // Tick boxes in the diff: every block has one, ticked or not.
+  assert.deepEqual(hunkBlocks(hunks, 'working', 3).map(b => [b.first, b.staged, b.own]), [[0, false, true]], 'the added line; the removal has no line in the working file');
+  // One-column diff: the removed line is drawn above line 3 ("three"), so the box of the removal sits there.
+  const anchored = hunkBlocks(hunks, 'working', 3, true);
+  assert.deepEqual(anchored.map(b => [b.first, b.staged, b.own]), [[0, false, true], [2, true, false]]);
+  // The box carries what toggleHunk needs: unticking the removal through it brings the block back to "not ticked".
+  assert.equal(await toggleHunk(repo, 'b.txt', anchored[1]), true);
+  assert.deepEqual((await fileHunks(repo, 'b.txt')).map(h => h.staged), [false, false]);
+  assert.deepEqual(hunkBlocks([], 'working', 0, true), []);
 });
 
 // ------------------------------------------------------------------ servers: links, pull requests, Azure DevOps

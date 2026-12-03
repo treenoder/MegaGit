@@ -311,6 +311,24 @@
         "title": "%cmd.worktrees%",
         "category": "MegaGit",
         "icon": "$(folder-library)"
+      },
+      {
+        "command": "megagit.generateMessage",
+        "title": "%cmd.generateMessage%",
+        "category": "MegaGit",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "megagit.resolveWithAgent",
+        "title": "%cmd.resolveWithAgent%",
+        "category": "MegaGit",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "megagit.toggleHunkAt",
+        "title": "%cmd.toggleHunkAt%",
+        "category": "MegaGit",
+        "icon": "$(tasklist)"
       }
     ],
     "submenus": [
@@ -328,6 +346,18 @@
         {
           "command": "megagit.tutorialExit",
           "when": "megagit.tutorial"
+        },
+        {
+          "command": "megagit.toggleHunkAt",
+          "when": "megagit.diffBlocks"
+        },
+        {
+          "command": "megagit.generateMessage",
+          "when": "megagit.hasRepo && !megagit.tutorial"
+        },
+        {
+          "command": "megagit.resolveWithAgent",
+          "when": "megagit.hasRepo && !megagit.tutorial"
         }
       ],
       "megagit.fileMenu": [
@@ -375,6 +405,11 @@
           "submenu": "megagit.fileMenu",
           "group": "3_megagit",
           "when": "megagit.hasRepo && resourceScheme == file"
+        },
+        {
+          "command": "megagit.toggleHunkAt",
+          "group": "3_megagit@0",
+          "when": "megagit.diffBlocks && isInDiffEditor"
         }
       ],
       "explorer/context": [
@@ -417,6 +452,20 @@
           "when": "view == megagit.commit || view == megagit.log",
           "group": "1_more@2"
         }
+      ],
+      "editor/lineNumber/context": [
+        {
+          "command": "megagit.toggleHunkAt",
+          "group": "megagit@1",
+          "when": "megagit.hasRepo && isInDiffEditor"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "megagit.toggleHunkAt",
+          "group": "navigation@-10",
+          "when": "megagit.diffBlocks && activeEditor == 'workbench.editors.textDiffEditor'"
+        }
       ]
     },
     "keybindings": [
@@ -434,6 +483,12 @@
         "command": "megagit.branches",
         "key": "alt+`",
         "mac": "ctrl+alt+b"
+      },
+      {
+        "command": "megagit.toggleHunkAt",
+        "key": "alt+x",
+        "mac": "ctrl+alt+x",
+        "when": "megagit.diffBlocks && editorTextFocus"
       }
     ],
     "configuration": {
@@ -568,6 +623,42 @@
           "default": true,
           "order": 11,
           "description": "%cfg.inlineBlame%"
+        },
+        "megagit.ai.commitMessagePrompt": {
+          "type": "string",
+          "editPresentation": "multilineText",
+          "default": "Write in the same language and style as the recent commit messages of this repository.\nFirst line: a short summary of what changed and why, up to 72 characters, imperative mood, no period at the end.\nIf the change needs explaining, add an empty line and a short body: what was wrong or missing and what the change does about it. Wrap lines at 72 characters.\nDo not list file names and do not retell the diff line by line.",
+          "order": 12,
+          "markdownDescription": "%cfg.ai.commitMessagePrompt%"
+        },
+        "megagit.ai.commitMessageVia": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "model",
+            "agent"
+          ],
+          "enumDescriptions": [
+            "%cfg.ai.commitMessageVia.auto%",
+            "%cfg.ai.commitMessageVia.model%",
+            "%cfg.ai.commitMessageVia.agent%"
+          ],
+          "default": "auto",
+          "order": 13,
+          "description": "%cfg.ai.commitMessageVia%"
+        },
+        "megagit.ai.model": {
+          "type": "string",
+          "default": "",
+          "order": 14,
+          "description": "%cfg.ai.model%"
+        },
+        "megagit.ai.conflictPrompt": {
+          "type": "string",
+          "editPresentation": "multilineText",
+          "default": "",
+          "order": 15,
+          "description": "%cfg.ai.conflictPrompt%"
         }
       }
     },

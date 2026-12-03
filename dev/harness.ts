@@ -192,6 +192,14 @@ class HarnessHost implements Host {
   setSetting(key: string, value: unknown): void {
     settings[key] = value;
   }
+  // The browser harness has no IDE behind it: no model, and the "agent chat" is the server console.
+  async askModel(): Promise<string | undefined> {
+    return undefined;
+  }
+  async sendToAgent(prompt: string): Promise<'chat' | 'clipboard'> {
+    console.log('[agent prompt]\n' + prompt);
+    return 'clipboard';
+  }
   async trash(paths: string[]): Promise<void> {
     for (const p of paths) await fs.rm(p, { recursive: true, force: true });
   }

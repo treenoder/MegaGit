@@ -68,7 +68,7 @@ export class Views {
     const csp = `default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src ${webview.cspSource} data:; script-src 'nonce-${nonce}';`;
     return `<!DOCTYPE html><html lang="${getLang()}"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1.0"><link rel="stylesheet" href="${uri('codicon.css')}"><link rel="stylesheet" href="${uri('web.css')}"></head>
-<body data-view="${view}" data-lang="${getLang()}"><div id="app"></div><script nonce="${nonce}" src="${uri('web.js')}"></script></body></html>`;
+<body data-view="${view}" data-lang="${getLang()}"><div id="app"><div class="boot"><i class="codicon codicon-loading spin"></i></div></div><script nonce="${nonce}" src="${uri('web.js')}"></script></body></html>`;
   }
 
   private setup(webview: vscode.Webview, kind: Kind): void {

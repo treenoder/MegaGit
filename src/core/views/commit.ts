@@ -1,5 +1,6 @@
 import { fileHunks, toggleHunk } from '../git/hunks';
 import { ActionContext, runAction, workingDiff } from '../actions';
+import { generateMessage } from '../ai';
 import { App } from '../app';
 import { Repo } from '../git/repo';
 import { FileChange, RepoInfo, RepoStatus, Stash } from '../git/types';
@@ -14,6 +15,10 @@ export interface RepoState {
   /** Names of the conflict sides, for button labels. */
   sides: { ours: string; theirs: string };
   hasRemote: boolean;
+  /** Git is reading the repository right now. */
+  busy: boolean;
+  /** The changes shown are remembered from the last session; git has not confirmed them yet. */
+  stale: boolean;
 }
 
 export interface CommitInit {
@@ -29,6 +34,9 @@ export interface CommitInit {
   tutorial: boolean;
 }
 
+/** Requests that change a repository (or decide what a commit takes). */
+const CHANGING = new Set(['toggle', 'toggleHunk', 'commit', 'action', 'generateMessage']);
+
 /** Backend of the Commit webview (changed files, commit message, stashes). */
 export class CommitBackend {
   private subs: (() => void)[] = [];
@@ -40,6 +48,7 @@ export class CommitBackend {
   ) {
     this.subs.push(
       app.repos.onStatus.on(repo => this.post('status', this.state(repo))),
+      app.repos.onBusy.on(repo => this.post('busy', { id: repo.id, busy: app.repos.isBusy(repo) })),
       app.repos.onRefs.on(repo => this.remotes.set(repo.id, repo.refs.some(r => r.kind === 'remote'))),
       app.repos.onRepos.on(() => this.post('init', this.init())),
       app.onMessage.on(message => this.post('message', message)),
@@ -56,6 +65,8 @@ export class CommitBackend {
       status: repo.status ?? null,
       sides: conflictSides(repo),
       hasRemote: this.remotes.get(repo.id) ?? repo.refs.some(r => r.kind === 'remote'),
+      busy: this.app.repos.isBusy(repo),
+      stale: this.app.repos.isStale(repo),
     };
   }
 
@@ -76,6 +87,13 @@ export class CommitBackend {
   async handle(method: string, p: Record<string, unknown>): Promise<unknown> {
     const app = this.app;
     const repo = typeof p.repo === 'number' ? app.repos.get(p.repo) : undefined;
+    // Anything that changes a repository waits until git has really read it: the list on screen may still be
+    // the one remembered from the last session.
+    if (CHANGING.has(method)) {
+      const ctxRepo = (p.ctx as ActionContext | undefined)?.repo;
+      const target = repo ?? (typeof ctxRepo === 'number' ? app.repos.get(ctxRepo) : undefined);
+      await Promise.all((target ? [target] : method === 'commit' ? app.repos.repos : []).map(r => app.repos.ready(r)));
+    }
     switch (method) {
       case 'init':
         return this.init();
@@ -124,6 +142,12 @@ export class CommitBackend {
       }
       case 'commit':
         return commit(app, p as unknown as CommitRequest);
+      case 'generateMessage':
+        // The message itself arrives through app.onMessage (at once from a model, later from the agent).
+        return generateMessage(app, typeof p.draft === 'string' ? p.draft : '').catch(e => {
+          app.fail(e);
+          return 'none';
+        });
       case 'lastMessage':
         return repo ? repo.message('HEAD') : (await app.pickRepo(''))?.message('HEAD');
       case 'stashes':

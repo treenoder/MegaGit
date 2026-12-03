@@ -108,16 +108,34 @@ export async function fileHunks(repo: Repo, path: string): Promise<Hunk[]> {
   return out.sort((a, b) => a.line - b.line || Number(b.staged) - Number(a.staged));
 }
 
+/** A block of changes as an editor showing one side of the diff sees it. */
+export interface HunkBlock {
+  /** 0-based first and last line in that editor. */
+  first: number;
+  last: number;
+  staged: boolean;
+  /** Identifies the block for toggleHunk. */
+  range: string;
+  /** False: this side has no lines of the change (it only removes text); the block is the line right below the removed text. */
+  own: boolean;
+}
+
 /**
- * Lines to mark as "ticked" in an editor that shows one side of the diff, as 0-based [first, last] ranges.
+ * Where the blocks of changes are in an editor that shows one side of the diff.
  * 'working' is the file being edited (its added lines), 'head' the last commit (its removed lines).
+ * `anchors`: a block that only removes lines has nothing to show in the working file; give it the line below the removal,
+ * so it can still be marked and toggled where the removed lines are drawn inside the same editor (inline diff).
  */
-export function tickedLines(hunks: Hunk[], side: 'working' | 'head', lineCount: number): [number, number][] {
-  const out: [number, number][] = [];
+export function hunkBlocks(hunks: Hunk[], side: 'working' | 'head', lineCount: number, anchors = false): HunkBlock[] {
+  const out: HunkBlock[] = [];
   for (const h of hunks) {
     const count = side === 'working' ? h.addedCount : h.removedCount;
     const first = (side === 'working' ? h.line : h.origLine) - 1;
-    if (h.staged && count && first < lineCount) out.push([first, Math.min(first + count, lineCount) - 1]);
+    if (count && first < lineCount) out.push({ first, last: Math.min(first + count, lineCount) - 1, staged: h.staged, range: h.range, own: true });
+    else if (!count && anchors && side === 'working' && lineCount) {
+      const line = Math.min(first, lineCount - 1);
+      out.push({ first: line, last: line, staged: h.staged, range: h.range, own: false });
+    }
   }
   return out;
 }

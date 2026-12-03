@@ -1,6 +1,7 @@
 import { Git, GitError } from './git/exec';
 import { Emitter, RepoManager } from './git/manager';
 import { Repo } from './git/repo';
+import { RepoStatus } from './git/types';
 import { DialogResult, DialogSpec, Host, NotifyAction } from './host';
 import { t } from './i18n';
 
@@ -68,6 +69,9 @@ export function isKind(e: unknown, ...kinds: ErrorKind[]): boolean {
   return e instanceof GitError && kinds.includes(explain(e).kind);
 }
 
+/** Saved-state key of the statuses remembered between sessions; the number changes with the shape of the data. */
+const STATUS_CACHE = 'statusCache.1';
+
 /** Shared application object: git access, repositories, IDE host, and helpers used by every operation. */
 export class App {
   readonly repos: RepoManager;
@@ -79,6 +83,16 @@ export class App {
     this.repos = new RepoManager(git, {
       untracked: () => host.setting<string>('untrackedFiles') || 'all',
       active: () => this.isActive(),
+      // The practice project of the tutorial is never remembered, and never shown from memory.
+      cache: {
+        load: () => {
+          const all = this.sandbox ? {} : host.getState<Record<string, RepoStatus>>(STATUS_CACHE, {});
+          return Object.fromEntries(Object.entries(all).filter(([, st]) => st && Array.isArray(st.files) && typeof st.state === 'string'));
+        },
+        save: all => {
+          if (!this.sandbox) host.setState(STATUS_CACHE, all);
+        },
+      },
     });
   }
 

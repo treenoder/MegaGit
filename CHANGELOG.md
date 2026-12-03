@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Commit message by the AI of your IDE.** The ✨ button in the commit box (command *MegaGit: Write the Commit Message with AI*) writes the message for the ticked changes, following your own rules from `megagit.ai.commitMessagePrompt`. Where the IDE gives extensions a model (VS Code with Copilot) the text appears in the box; where it does not (Cursor), a ready request opens in the agent chat — you send it, the agent saves the message to a file hidden from Git, and MegaGit moves it into the commit box. Nothing is committed for you. `megagit.ai.commitMessageVia` chooses the way, `megagit.ai.model` the model.
+- **Resolve with Agent.** On a merge, rebase or cherry‑pick that stopped on conflicts — a button in the banner and in the menu of a conflicted file. The agent chat opens with a request that names the files, what is being merged into what, which side is which in the markers, and forbids `git add` / `--continue` / `--abort`: you check the result and finish the operation yourself. Your own rules: `megagit.ai.conflictPrompt`. In an IDE without an agent chat the request is copied to the clipboard.
+- **Tick boxes in the diff.** Every changed block of a file opened from the Commit view has a tick box in the margin, ticked or empty, on both sides of the diff. To tick or untick a block: the link in its hover, `Alt+X` with the cursor on the change, right‑click on the line number, the editor menu or the button in the editor title. (Editors do not let extensions make the margin itself clickable.)
+- **Faster and clearer loading of projects with many repositories.**
+  - Git is asked through a bounded queue instead of all repositories at once, and changed files are read before branch lists, so the Commit view fills in sooner on a weak machine.
+  - A repository whose changes are not known yet says "Reading changes…" instead of "No changes"; a repository that is being read shows a spinner, and a thin progress line runs under the toolbar while anything is being read.
+  - What was seen when the window was last open is shown at once and re‑checked. Committing, ticking and other actions wait for the real answer from Git, so nothing is ever done from remembered data.
+  - A routine re‑scan that finds the same repositories no longer re‑reads everything.
+- The list of changes keeps its place in a low side bar: the welcome card and the banners scroll instead of pushing it out.
+
 ## 0.2.1
 
 - Partial commit: the changes ticked in the Commit view are now marked in the diff editor too — a tick box in the margin and a blue bar along the lines, on both sides of the diff (removed lines on the left, added lines on the right). Unticked changes stay unmarked, so it is visible at a glance what goes into the next commit.

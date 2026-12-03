@@ -130,6 +130,17 @@ export class MockHost implements Host {
   setSetting(key: string, value: unknown): void {
     this.settings[key] = value;
   }
+  /** What the IDE's language model answers; undefined = this IDE has no model for extensions. */
+  model?: (prompt: string) => string;
+  /** Prompts put into the agent chat. */
+  agent: string[] = [];
+  async askModel(prompt: string): Promise<string | undefined> {
+    return this.model?.(prompt);
+  }
+  async sendToAgent(prompt: string): Promise<'chat' | 'clipboard'> {
+    this.agent.push(prompt);
+    return 'chat';
+  }
   async trash(paths: string[]): Promise<void> {
     this.trashed.push(...paths);
     const fs = await import('fs');

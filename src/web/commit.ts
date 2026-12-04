@@ -3,7 +3,7 @@ import type { Hunk } from '../core/git/hunks';
 import { FileChange, Stash } from '../core/git/types';
 import { t, tn } from '../core/i18n';
 import type { CommitInit, RepoState } from '../core/views/commit';
-import { action, call, getState, on, setState } from './rpc';
+import { action, call, callInit, getState, on, setState } from './rpc';
 import { MenuItem, VList, button, clear, h, icon, menuBelow, rich, setOps, showMenu, statusClass, statusTitle } from './ui';
 
 type Group = 'conflict' | 'changes' | 'untracked';
@@ -932,5 +932,14 @@ export function mountCommit(root: HTMLElement): void {
     autoGrow();
   });
   on('focusMessage', () => message.focus());
-  void call<CommitInit>('init').then(applyInit);
+  // Until the backend answers there is nothing to list; an empty view would look broken.
+  const starting = (seconds: number) => {
+    if (states.length) return;
+    document.body.classList.add('no-repo');
+    clear(emptyBox);
+    emptyBox.classList.remove('hidden');
+    emptyBox.append(icon('loading', 'spin big'), h('p', null, seconds < 8 ? t('Looking for repositories…') : t('MegaGit has not answered yet: the IDE may still be starting. If nothing changes, run "Developer: Reload Window" from the Command Palette.')));
+  };
+  starting(0);
+  void callInit<CommitInit>(starting).then(applyInit);
 }

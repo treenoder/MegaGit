@@ -564,6 +564,9 @@ svg.dg { display: block; max-width: 100%; height: auto; }
 
 /* Loading: the page before its script runs, and repositories being read by Git. */
 .boot { display: flex; justify-content: center; padding: 28px 0; opacity: 0.55; }
+/* The page itself failed: said in the view instead of leaving it empty. */
+.page-error { flex: none; margin: 8px; padding: 8px 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; border: 1px solid var(--vscode-inputValidation-errorBorder, #be1100); background: var(--vscode-inputValidation-errorBackground, rgba(190, 17, 0, 0.15)); border-radius: 4px; }
+.page-error-text { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.92em; word-break: break-word; }
 .loadbar { height: 2px; flex: none; overflow: hidden; position: relative; opacity: 0; transition: opacity 0.15s; }
 /* Shown only when reading takes a noticeable time: a quick refresh must not blink. */
 .loadbar.on { opacity: 1; transition-delay: 0.3s; }

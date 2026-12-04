@@ -33,6 +33,7 @@
   "cmd.refresh": "Refresh",
   "cmd.rescan": "Search for Repositories Again",
   "cmd.showOutput": "Show Git Command Log",
+  "cmd.copyDiagnostics": "Copy Diagnostics (for a Problem Report)",
   "cmd.openSettings": "Settings",
   "cmd.revealCommit": "Show Commit in Log",
   "cfg.language": "Language of MegaGit.",

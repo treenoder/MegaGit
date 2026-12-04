@@ -33,6 +33,7 @@
   "cmd.refresh": "Обновить",
   "cmd.rescan": "Заново найти репозитории",
   "cmd.showOutput": "Показать журнал команд Git",
+  "cmd.copyDiagnostics": "Скопировать диагностику (для сообщения о проблеме)",
   "cmd.openSettings": "Настройки",
   "cmd.revealCommit": "Показать коммит в логе",
   "cfg.language": "Язык MegaGit.",

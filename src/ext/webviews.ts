@@ -21,6 +21,10 @@ interface Request {
 
 /** Commands a webview may run besides MegaGit's own. */
 const ALLOWED_COMMANDS = new Set(['git.clone', 'workbench.action.openSettings']);
+/** A page on screen that has asked for nothing after this long has not started. */
+const PAGE_START_MS = 8000;
+/** How many times the content of such a page is loaded again. */
+const PAGE_RELOADS = 2;
 /** A dialog needs this much room to be shown on top of the Log view; otherwise it opens in its own tab. */
 const MIN_OVERLAY = { w: 560, h: 440 };
 
@@ -36,6 +40,11 @@ export class Views {
   private guideTopic?: string;
   /** Requests served per view, for diagnostics and the smoke test. */
   readonly served: Record<string, number> = {};
+  /** Pages that have asked for something: their script is running. */
+  private readonly alive = new WeakSet<vscode.Webview>();
+  private readonly notes: string[] = [];
+  /** Writes a line to the log of the extension. */
+  log?: (line: string) => void;
   private readonly commitBackend: CommitBackend;
   private readonly logBackend: LogBackend;
 
@@ -68,7 +77,7 @@ export class Views {
     const csp = `default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src ${webview.cspSource} data:; script-src 'nonce-${nonce}';`;
     return `<!DOCTYPE html><html lang="${getLang()}"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1.0"><link rel="stylesheet" href="${uri('codicon.css')}"><link rel="stylesheet" href="${uri('web.css')}"></head>
-<body data-view="${view}" data-lang="${getLang()}"><div id="app"><div class="boot"><i class="codicon codicon-loading spin"></i></div></div><script nonce="${nonce}" src="${uri('web.js')}"></script></body></html>`;
+<body data-view="${view}" data-lang="${getLang()}"><div id="app"><div class="boot" style="padding:28px 0;text-align:center;opacity:.6">${t('Loading MegaGit…')}</div></div><script nonce="${nonce}" src="${uri('web.js')}"></script></body></html>`;
   }
 
   private setup(webview: vscode.Webview, kind: Kind): void {
@@ -77,10 +86,56 @@ export class Views {
     webview.html = this.html(webview, kind);
   }
 
+  /** What went wrong with the pages in this window (kept for the diagnostics). */
+  private note(line: string): void {
+    this.notes.push(`${new Date().toLocaleTimeString()} ${line}`);
+    if (this.notes.length > 20) this.notes.shift();
+    this.log?.(line);
+  }
+
+  /** For "Copy Diagnostics": the state of the pages. */
+  diagnostics(): Record<string, unknown> {
+    return {
+      commit: this.commitView ? { visible: this.commitView.visible, started: this.alive.has(this.commitView.webview) } : 'not opened',
+      log: this.logView ? { visible: this.logView.visible, started: this.alive.has(this.logView.webview) } : 'not opened',
+      notes: this.notes,
+    };
+  }
+
+  /**
+   * A page that is on screen asks for its data within a moment. One that does not has not started: IDEs sometimes
+   * leave a webview empty when it was created while the window was busy. Its content is then loaded again.
+   */
+  private watch(view: vscode.WebviewView, kind: 'commit' | 'log'): void {
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = (): void => {
+      if (this.alive.has(view.webview) || !view.visible || (kind === 'commit' ? this.commitView : this.logView) !== view) return;
+      if (attempt >= PAGE_RELOADS) return this.note(`The ${kind} page has not started after ${PAGE_RELOADS} reloads.`);
+      attempt++;
+      this.note(`The ${kind} page did not start in ${PAGE_START_MS / 1000} s: loading it again.`);
+      try {
+        view.webview.html = this.html(view.webview, kind);
+      } catch {
+        return; // the view is gone
+      }
+      arm();
+    };
+    // The time is counted only while the page is on screen: the IDE does not draw a hidden one.
+    const arm = (): void => {
+      clearTimeout(timer);
+      if (!this.alive.has(view.webview) && view.visible) timer = setTimeout(check, PAGE_START_MS);
+    };
+    view.onDidChangeVisibility(arm);
+    view.onDidDispose(() => clearTimeout(timer));
+    arm();
+  }
+
   private resolve(view: vscode.WebviewView, kind: 'commit' | 'log'): void {
     if (kind === 'commit') this.commitView = view;
     else this.logView = view;
     this.setup(view.webview, kind);
+    this.watch(view, kind);
     view.onDidChangeVisibility(() => {
       if (view.visible) this.app.repos.flushDirty();
       if (view.visible && kind === 'log') this.app.onActivity.fire('log');
@@ -114,12 +169,20 @@ export class Views {
 
   private async serve(webview: vscode.Webview, kind: Kind, m: Request): Promise<void> {
     if (m?.type !== 'req') return;
+    this.alive.add(webview);
     this.served[kind + '.' + m.method] = (this.served[kind + '.' + m.method] ?? 0) + 1;
     try {
-      const result = await this.handle(kind, m.method, m.params ?? {});
+      if (m.method === 'reloadPage') {
+        // The page said it is broken and the user asked to load it again.
+        webview.html = this.html(webview, kind);
+        return;
+      }
+      if (m.method === 'pageError') this.note(`The ${kind} page failed (${String(m.params?.where)}): ${String(m.params?.text)}`);
+      const result = m.method === 'pageError' ? undefined : await this.handle(kind, m.method, m.params ?? {});
       void webview.postMessage({ type: 'res', id: m.id, result });
     } catch (e) {
       console.error(e);
+      this.note(`Request ${kind}.${m.method} failed: ${e instanceof Error ? e.stack || e.message : String(e)}`);
       void webview.postMessage({ type: 'res', id: m.id, error: e instanceof Error ? e.message : String(e) });
     }
   }

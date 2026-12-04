@@ -7,7 +7,7 @@ import { t, tn } from '../core/i18n';
 import type { LogInit, RepoHead } from '../core/views/log';
 import { WebRepo, messageLinks } from '../core/weblinks';
 import { mountDialog } from './dialog';
-import { action, call, getState, on, setState } from './rpc';
+import { action, call, callInit, getState, on, setState } from './rpc';
 import { MenuItem, VList, button, clear, closeMenu, fmtFull, fmtTime, h, icon, menuBelow, setOps, showMenu, splitter, statusClass, statusTitle } from './ui';
 
 const ROW = 24;
@@ -1055,5 +1055,5 @@ export function mountLog(root: HTMLElement): void {
     vpTimer = setTimeout(viewport, 200);
   });
   viewport();
-  void call<LogInit>('init').then(applyInit);
+  void callInit<LogInit>().then(applyInit);
 }

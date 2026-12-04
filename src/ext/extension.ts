@@ -54,6 +54,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const app = new App(git, host);
   app.tools.editor = path.join(ctx.extensionPath, 'dist', 'git-editor.js');
   const views = new Views(ctx, app);
+  views.log = line => out.appendLine(`[${new Date().toLocaleTimeString()}] ${line}`);
   host.views = views;
   app.isActive = () => views.anyVisible();
   registerContent(ctx, app);
@@ -150,7 +151,11 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }
     tutorialItem.name = t('MegaGit: Tutorial');
     tutorialItem.text = '$(mortar-board) ' + t('Tutorial sandbox');
-    tutorialItem.tooltip = tooltip(t('click to return to the tutorial'), t('MegaGit is showing the practice project. Your own repositories are hidden and untouched until you exit the tutorial.'));
+    tutorialItem.tooltip = tooltip(
+      t('click to return to the tutorial'),
+      [t('MegaGit is showing the practice project. Your own repositories are hidden and untouched until you exit the tutorial.')],
+      [link(t('Back to Tutorial'), 'megagit.tutorial')],
+    );
     tutorialItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     tutorialItem.show();
   };
@@ -168,19 +173,49 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     const file = host.activeFile();
     return (file ? app.repos.forPath(file) : undefined) ?? app.repos.repos[0];
   };
-  const tooltip = (action: string, ...lines: string[]): vscode.MarkdownString => {
+  /** Commands the links of a status bar hint may run. */
+  const TIP_COMMANDS = ['megagit.branches', 'megagit.showCommit', 'megagit.showLog', 'megagit.update', 'megagit.push', 'megagit.fetch', 'megagit.tutorial'];
+  const link = (label: string, command: string, ...args: unknown[]) => `[${label}](command:${command}${args.length ? '?' + encodeURIComponent(JSON.stringify(args)) : ''})`;
+  const plain = (text: string) => text.replace(/[\\`*_{}[\]<>$|]/g, '\\$&');
+  /**
+   * The hint of a status bar item. It always ends with links: the IDE keeps a hint with links open while the mouse
+   * is over it (so a long list can be scrolled), and closes one without links the moment the mouse moves onto it.
+   */
+  const tooltip = (action: string, lines: string[], links: string[]): vscode.MarkdownString => {
     const tip = new vscode.MarkdownString(undefined, true);
+    tip.isTrusted = { enabledCommands: TIP_COMMANDS };
     tip.appendMarkdown(`**MegaGit** — ${action}`);
     for (const line of lines) tip.appendMarkdown('\n\n' + line);
+    tip.appendMarkdown('\n\n' + links.join(' · '));
     return tip;
+  };
+  /**
+   * Shows a status bar item. Its properties are assigned only when something has changed: every assignment makes the
+   * IDE draw the item again, and an open hint does not survive that — repositories are re-read all the time.
+   */
+  const painted = new Map<vscode.StatusBarItem, string>();
+  const paint = (item: vscode.StatusBarItem, o: { name: string; text: string; tooltip: vscode.MarkdownString; command?: string; background?: string }) => {
+    const key = JSON.stringify([o.name, o.text, o.tooltip.value, o.command, o.background]);
+    if (painted.get(item) === key) return;
+    const fresh = !painted.has(item);
+    painted.set(item, key);
+    item.name = o.name;
+    item.text = o.text;
+    item.tooltip = o.tooltip;
+    if (o.command) item.command = o.command;
+    item.backgroundColor = o.background ? new vscode.ThemeColor(o.background) : undefined;
+    if (fresh) item.show();
+  };
+  const unpaint = (item: vscode.StatusBarItem) => {
+    if (painted.delete(item)) item.hide();
   };
   const updateStatus = () => {
     const repo = currentRepo();
     const repos = app.repos.repos;
     if (!repo) {
-      status.hide();
-      syncItem.hide();
-      changesItem.hide();
+      unpaint(status);
+      unpaint(syncItem);
+      unpaint(changesItem);
       return;
     }
     // Branch.
@@ -188,44 +223,55 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     let text = '$(git-branch) ' + (st?.head ?? (st?.oid ? st.oid.slice(0, 8) : '…'));
     if (st && st.state !== 'none') text += ` $(warning) ${stateName(st.state)}`;
     if (app.multi) text += `  $(repo) ${repo.name}`;
-    status.name = t('MegaGit: Branch');
-    status.text = text;
-    status.tooltip = tooltip(
-      t('click to switch or manage branches'),
-      ...repos.map(r => `$(repo) **${r.name}** — ${repoSummary(r).replace(/[\\`*_{}[\]<>]/g, '\\$&')}`),
-    );
-    status.backgroundColor = st && st.state !== 'none' ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
-    status.show();
+    paint(status, {
+      name: t('MegaGit: Branch'),
+      text,
+      tooltip: tooltip(
+        t('click to switch or manage branches'),
+        // One block, a repository per line; its name opens the branches of that repository.
+        [repos.map(r => `$(repo) ${link('**' + plain(r.name) + '**', 'megagit.branches', r.id)} — ${plain(repoSummary(r))}`).join('  \n')],
+        [link(t('Branches…'), 'megagit.branches'), link(t('Commit'), 'megagit.showCommit'), link(t('Show Log'), 'megagit.showLog')],
+      ),
+      background: st && st.state !== 'none' ? 'statusBarItem.warningBackground' : undefined,
+    });
     // Commits to get / to send (all repositories together).
     const behind = repos.reduce((n, r) => n + (r.status?.behind ?? 0), 0);
     const ahead = repos.reduce((n, r) => n + (r.status?.ahead ?? 0), 0);
     if (behind || ahead) {
-      syncItem.name = t('MegaGit: Update / Push');
-      syncItem.text = [behind ? `$(arrow-down)${behind}` : '', ahead ? `$(arrow-up)${ahead}` : ''].filter(Boolean).join(' ');
-      syncItem.command = behind ? 'megagit.update' : 'megagit.push';
-      syncItem.tooltip = tooltip(
-        behind ? t('click to update: get the new commits from the server') : t('click to push: send your commits to the server'),
-        ...(behind ? ['$(arrow-down) ' + tn(behind, '{n} commit on the server is not in your branch yet|{n} commits on the server are not in your branch yet')] : []),
-        ...(ahead ? ['$(arrow-up) ' + tn(ahead, '{n} commit of yours is not on the server yet|{n} commits of yours are not on the server yet')] : []),
-        ...(behind && ahead ? [t('Update first, then push.')] : []),
-      );
-      syncItem.show();
-    } else syncItem.hide();
+      paint(syncItem, {
+        name: t('MegaGit: Update / Push'),
+        text: [behind ? `$(arrow-down)${behind}` : '', ahead ? `$(arrow-up)${ahead}` : ''].filter(Boolean).join(' '),
+        command: behind ? 'megagit.update' : 'megagit.push',
+        tooltip: tooltip(
+          behind ? t('click to update: get the new commits from the server') : t('click to push: send your commits to the server'),
+          [
+            ...(behind ? ['$(arrow-down) ' + tn(behind, '{n} commit on the server is not in your branch yet|{n} commits on the server are not in your branch yet')] : []),
+            ...(ahead ? ['$(arrow-up) ' + tn(ahead, '{n} commit of yours is not on the server yet|{n} commits of yours are not on the server yet')] : []),
+            ...(behind && ahead ? [t('Update first, then push.')] : []),
+          ],
+          [...(behind ? [link(t('Update'), 'megagit.update')] : []), ...(ahead ? [link(t('Push'), 'megagit.push')] : []), link(t('Show Log'), 'megagit.showLog')],
+        ),
+      });
+    } else unpaint(syncItem);
     // Changed files (all repositories together).
     const files = repos.reduce((n, r) => n + (r.status?.files.length ?? 0), 0);
     const conflicts = repos.reduce((n, r) => n + (r.status?.files.filter(f => f.kind === 'conflict').length ?? 0), 0);
-    changesItem.name = t('MegaGit: Changes');
-    changesItem.text = conflicts ? `$(warning) ${conflicts}` : `$(git-commit) ${files}`;
-    changesItem.tooltip = tooltip(
-      t('click to open the Commit view'),
-      conflicts
-        ? tn(conflicts, '{n} file has conflicts: resolve them to continue|{n} files have conflicts: resolve them to continue')
-        : files
-          ? tn(files, '{n} changed file is not committed yet|{n} changed files are not committed yet')
-          : t('No changed files: everything is committed.'),
-    );
-    changesItem.backgroundColor = conflicts ? new vscode.ThemeColor('statusBarItem.errorBackground') : undefined;
-    changesItem.show();
+    paint(changesItem, {
+      name: t('MegaGit: Changes'),
+      text: conflicts ? `$(warning) ${conflicts}` : `$(git-commit) ${files}`,
+      tooltip: tooltip(
+        t('click to open the Commit view'),
+        [
+          conflicts
+            ? tn(conflicts, '{n} file has conflicts: resolve them to continue|{n} files have conflicts: resolve them to continue')
+            : files
+              ? tn(files, '{n} changed file is not committed yet|{n} changed files are not committed yet')
+              : t('No changed files: everything is committed.'),
+        ],
+        [link(t('Commit'), 'megagit.showCommit'), link(t('Show Log'), 'megagit.showLog')],
+      ),
+      background: conflicts ? 'statusBarItem.errorBackground' : undefined,
+    });
   };
   const updateStatusSoon = debounce(() => {
     updateStatus();
@@ -295,10 +341,18 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     host.notify('info', t('Found repositories: {0}', app.repos.repos.length));
   });
   cmd('megagit.showOutput', () => out.show());
+  // What MegaGit sees in this window, for a problem report: nothing of the files' content.
+  cmd('megagit.copyDiagnostics', async () => {
+    const state = await vscode.commands.executeCommand<Record<string, unknown>>('megagit.debugState');
+    const report = { megagit: String((ctx.extension.packageJSON as { version?: string }).version), ide: `${vscode.env.appName} ${vscode.version}`, platform: process.platform, ...state };
+    host.copy(JSON.stringify(report, null, 2));
+    host.notify('info', t('Diagnostics are copied to the clipboard. They name your repositories and branches; nothing of your files is in them.'));
+  });
   // Diagnostics (not shown in the palette): what MegaGit sees right now.
   cmd('megagit.debugState', async () => ({
     repos: app.repos.repos.map(r => ({ name: r.name, kind: r.info.kind, head: r.status?.head, files: r.status?.files.length, refs: r.refs.length })),
     served: views.served,
+    pages: views.diagnostics(),
     tutorial: tutorial?.state(),
     sandbox: tutorial?.active ? tutorial.root : undefined,
     visible: views.anyVisible(),

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5
+
+- **The hint of the status bar stays open under the mouse.** The list of repositories in it can be scrolled now: the hint used to close the moment the mouse moved onto it, and was drawn again on every re‑read. The list is compact (a repository per line), a repository name opens its branches, and the hint ends with links to Branches, Commit and the Log.
+- **A view that stays empty loads itself again.** IDEs sometimes leave a webview empty when it is created while the window is busy. A Commit or Log view that is on screen and has asked for nothing in 8 seconds is loaded again (twice at most); its first request is repeated until it is answered, and "Looking for repositories…" is shown meanwhile instead of nothing.
+- A fault in a view is shown in the view, with *Load Again*, and written to the log, instead of leaving the view empty.
+- New command *MegaGit: Copy Diagnostics (for a Problem Report)*, also in the "…" menu of the views: what MegaGit sees in this window (IDE, repositories, branches, counters, faults of the views) goes to the clipboard. Nothing of the files' content is in it.
+
 ## 0.3.4
 
 - **The tick box in the diff can be clicked.** It moved from the margin, where editors do not tell extensions about clicks, to the start of the first line of the block: one click ticks the block, one more unticks it, and the cursor stays where it was. A click on the line number, the link in the hover and `Alt+X` work as before.

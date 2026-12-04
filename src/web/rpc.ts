@@ -6,6 +6,9 @@ interface VsCodeApi {
 }
 declare function acquireVsCodeApi(): VsCodeApi;
 
+/** The backend answered a request with an error. (Anything else that goes wrong in a page is a fault of the page itself.) */
+export class RpcError extends Error {}
+
 const api = acquireVsCodeApi();
 let seq = 0;
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
@@ -17,7 +20,7 @@ window.addEventListener('message', e => {
     const p = pending.get(m.id);
     pending.delete(m.id);
     if (!p) return;
-    if (m.error) p.reject(new Error(m.error));
+    if (m.error) p.reject(new RpcError(m.error));
     else p.resolve(m.result);
   } else if (m.type === 'ev' && m.name) {
     for (const h of handlers.get(m.name) ?? []) (h as (d: unknown) => void)(m.data);
@@ -29,6 +32,35 @@ export function call<T = unknown>(method: string, params: object = {}): Promise<
   return new Promise<T>((resolve, reject) => {
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
     api.postMessage({ type: 'req', id, method, params });
+  });
+}
+
+/**
+ * The first request of a page. The page may have been loaded while the IDE was busy starting, so the request is
+ * repeated until it is answered; `waiting` is told when the answer takes long.
+ */
+export function callInit<T>(waiting?: (seconds: number) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const started = Date.now();
+    let done = false;
+    const ask = () =>
+      call<T>('init').then(
+        r => {
+          if (!done) resolve(r);
+          done = true;
+          clearInterval(timer);
+        },
+        e => {
+          if (!done) reject(e);
+          done = true;
+          clearInterval(timer);
+        },
+      );
+    const timer = setInterval(() => {
+      waiting?.(Math.round((Date.now() - started) / 1000));
+      void ask();
+    }, 4000);
+    void ask();
   });
 }
 

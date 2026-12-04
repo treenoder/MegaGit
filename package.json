@@ -2,7 +2,7 @@
   "name": "megagit",
   "displayName": "MegaGit",
   "description": "%ext.description%",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "publisher": "megagit",
   "license": "MIT",
   "repository": {
@@ -246,6 +246,11 @@
         "category": "MegaGit"
       },
       {
+        "command": "megagit.copyDiagnostics",
+        "title": "%cmd.copyDiagnostics%",
+        "category": "MegaGit"
+      },
+      {
         "command": "megagit.openSettings",
         "title": "%cmd.openSettings%",
         "category": "MegaGit",
@@ -450,6 +455,11 @@
           "command": "megagit.showOutput",
           "when": "view == megagit.commit || view == megagit.log",
           "group": "1_more@2"
+        },
+        {
+          "command": "megagit.copyDiagnostics",
+          "when": "view == megagit.commit || view == megagit.log",
+          "group": "1_more@3"
         }
       ],
       "editor/lineNumber/context": [

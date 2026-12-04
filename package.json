@@ -2,7 +2,7 @@
   "name": "megagit",
   "displayName": "MegaGit",
   "description": "%ext.description%",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "publisher": "megagit",
   "license": "MIT",
   "repository": {

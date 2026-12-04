@@ -1,4 +1,8 @@
 // Messaging between a webview and its backend in the extension host.
+import { RpcError, connect } from './link';
+
+export { RpcError };
+
 interface VsCodeApi {
   postMessage(msg: unknown): void;
   getState(): Record<string, unknown> | undefined;
@@ -6,33 +10,11 @@ interface VsCodeApi {
 }
 declare function acquireVsCodeApi(): VsCodeApi;
 
-/** The backend answered a request with an error. (Anything else that goes wrong in a page is a fault of the page itself.) */
-export class RpcError extends Error {}
-
 const api = acquireVsCodeApi();
-let seq = 0;
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-const handlers = new Map<string, ((data: never) => void)[]>();
-
-window.addEventListener('message', e => {
-  const m = e.data as { type: string; id?: number; result?: unknown; error?: string; name?: string; data?: unknown };
-  if (m.type === 'res' && m.id !== undefined) {
-    const p = pending.get(m.id);
-    pending.delete(m.id);
-    if (!p) return;
-    if (m.error) p.reject(new RpcError(m.error));
-    else p.resolve(m.result);
-  } else if (m.type === 'ev' && m.name) {
-    for (const h of handlers.get(m.name) ?? []) (h as (d: unknown) => void)(m.data);
-  }
-});
+const link = connect(api, window);
 
 export function call<T = unknown>(method: string, params: object = {}): Promise<T> {
-  const id = ++seq;
-  return new Promise<T>((resolve, reject) => {
-    pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
-    api.postMessage({ type: 'req', id, method, params });
-  });
+  return link.call<T>(method, params);
 }
 
 /**
@@ -65,9 +47,7 @@ export function callInit<T>(waiting?: (seconds: number) => void): Promise<T> {
 }
 
 export function on<T>(name: string, handler: (data: T) => void): void {
-  const list = handlers.get(name) ?? [];
-  list.push(handler as (data: never) => void);
-  handlers.set(name, list);
+  link.on(name, handler);
 }
 
 let state = api.getState() ?? {};

@@ -14,7 +14,8 @@ import { LogBackend } from '../core/views/log';
 type Kind = 'commit' | 'log' | 'guide' | 'dialog' | 'tutorial';
 interface Request {
   type: string;
-  id: number;
+  /** Given by the page and sent back with the answer; the page tells its own requests by it. */
+  id: string;
   method: string;
   params?: Record<string, unknown>;
 }
@@ -23,6 +24,8 @@ interface Request {
 const ALLOWED_COMMANDS = new Set(['git.clone', 'workbench.action.openSettings']);
 /** A page on screen that has asked for nothing after this long has not started. */
 const PAGE_START_MS = 8000;
+/** Requests that were waiting while the extension host was busy are served in this time. */
+const PAGE_GRACE_MS = 500;
 /** How many times the content of such a page is loaded again. */
 const PAGE_RELOADS = 2;
 /** A dialog needs this much room to be shown on top of the Log view; otherwise it opens in its own tab. */
@@ -121,10 +124,12 @@ export class Views {
       }
       arm();
     };
-    // The time is counted only while the page is on screen: the IDE does not draw a hidden one.
+    // The time is counted only while the page is on screen: the IDE does not draw a hidden one. When the extension
+    // host itself was busy all that time, the timer is late and the requests of the page are waiting right behind it:
+    // they are let in before the page is judged, so a page that did start is not loaded again.
     const arm = (): void => {
       clearTimeout(timer);
-      if (!this.alive.has(view.webview) && view.visible) timer = setTimeout(check, PAGE_START_MS);
+      if (!this.alive.has(view.webview) && view.visible) timer = setTimeout(() => (timer = setTimeout(check, PAGE_GRACE_MS)), PAGE_START_MS);
     };
     view.onDidChangeVisibility(arm);
     view.onDidDispose(() => clearTimeout(timer));

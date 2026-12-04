@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.7
+
+- **Fixed: "MegaGit could not draw this view. t is not iterable" in the Log.** When a window was busy for more than 8 seconds while it started, MegaGit took the Log for a view that had not started and loaded it again; the answers to the first page then arrived in the second one and were taken for its own, so the Log got something else in place of its commits. A page now accepts only the answers to its own requests.
+- A view that did start is no longer loaded again after such a busy start: the requests it has already sent are served first.
+
 ## 0.3.6
 
 - **A diff says what each side is.** The title of the tab names both sides in words, from left to right: `app.ts (Last commit → Your file)`, `app.ts (1a2b3c4d: before → after)` for a commit in the Log, `app.ts (main ↔ Your file)` for a comparison with a branch. Inside the diff each side carries a note — "Before: Last commit" on the left, "After: Your file" on the right; an empty side says why it is empty ("Before: no such file", "After: the file is deleted"). The notes can be turned off with `megagit.diffSideNotes`.

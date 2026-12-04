@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6
+
+- **A diff says what each side is.** The title of the tab names both sides in words, from left to right: `app.ts (Last commit → Your file)`, `app.ts (1a2b3c4d: before → after)` for a commit in the Log, `app.ts (main ↔ Your file)` for a comparison with a branch. Inside the diff each side carries a note — "Before: Last commit" on the left, "After: Your file" on the right; an empty side says why it is empty ("Before: no such file", "After: the file is deleted"). The notes can be turned off with `megagit.diffSideNotes`.
+- **Add to .gitignore for any file, folder or selection of the Commit view**, not only for one new file. The choice: only this file or folder, the same name wherever it is (`debug.log`, `node_modules/`), all files with the extension, the folder around it. Several selected files get a line each, or one line by name or extension.
+- **Files that are already in the repository can be ignored too.** .gitignore alone does not hide them, so MegaGit shows which files will stop being tracked and takes them out of the repository in the same step. They stay on your disk; the notification has *Undo*.
+
 ## 0.3.5
 
 - **The hint of the status bar stays open under the mouse.** The list of repositories in it can be scrolled now: the hint used to close the moment the mouse moved onto it, and was drawn again on every re‑read. The list is compact (a repository per line), a repository name opens its branches, and the hint ends with links to Branches, Commit and the Log.

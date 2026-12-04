@@ -379,6 +379,11 @@ export class Repo {
   /** Does the installed git read a list of paths from its input? Assumed until it says otherwise. */
   private static listFromInput = true;
 
+  /** Takes files out of the index and leaves them on disk: the next commit removes them from the repository. */
+  async untrack(paths: string[]): Promise<void> {
+    await this.lock(() => this.overPaths(['rm', '--cached', '-q', '-r', '-f'], paths));
+  }
+
   async stage(paths: string[]): Promise<void> {
     await this.lock(() => this.overPaths(['add', '-A'], paths));
   }

@@ -323,7 +323,7 @@ function defs(): Record<string, Def> {
     },
     ignore: {
       title: t('Add to .gitignore'),
-      what: t('Tells Git to stop showing this file as "unversioned". Typical for build output, logs and personal settings.'),
+      what: t('Adds a line to the .gitignore file, and Git stops showing the file: this one, every file or folder with the same name, or a whole folder. Typical for build output, logs and personal settings. A file that is already in the repository is taken out of it in the same step and stays on your disk.'),
       when: t('The file is generated or personal and should never be committed.'),
       undo: t('Remove the line from the .gitignore file.'),
       danger: 0,

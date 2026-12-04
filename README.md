@@ -8,7 +8,7 @@ A fast, complete Git client for **VS Code, Cursor** and other VS Code–based ed
 
 | | |
 |---|---|
-| **Commit view** (side bar, `Alt+0`) | Changed files of all repositories in one tree. Tick what goes into the commit, click to see the diff, write the message, *Commit* or *Commit and Push*. Shelf (stashes), amend, rollback, conflict resolution with a 3‑way merge editor. |
+| **Commit view** (side bar, `Alt+0`) | Changed files of all repositories in one tree. Tick what goes into the commit, click to see the diff, write the message, *Commit* or *Commit and Push*. Shelf (stashes), amend, rollback, conflict resolution with a 3‑way merge editor. *Add to .gitignore* for a file, a folder or a selection: just this one, or the same name wherever it is. A diff says in its title and inside each side what the side is: “Before: Last commit”, “After: Your file”. |
 | **Log** (bottom panel, `Alt+9`) | Commit graph, branches tree, details with changed files. Search by text or commit ID; filter by branch, author, date, repository, file. Right‑click a commit: cherry‑pick, revert, reset, undo, edit message, squash, drop, new branch/tag, patch. Right‑click a branch: checkout, merge, rebase, update (also a branch you are not on), compare, rename, delete. |
 | **Branches** (status bar, ``Alt+` ``) | Checkout (with “smart checkout” that carries your edits along), new branch, merge, rebase, rename, delete, compare, push, tags. |
 | **Multi‑repository projects** | A root repository plus repositories in sub‑folders and submodules are found automatically. One commit message commits to every repository with ticked files; Update / Push / Fetch work on all of them; a branch that exists in several repositories is switched everywhere at once; the Log shows all histories merged by time, colour‑coded by repository. |
@@ -61,6 +61,7 @@ Requires Git 2.30 or newer on the machine.
 | `megagit.gitPath` | Path to Git if it is not in `PATH`. |
 | `megagit.autoFetch` | Background fetch every N minutes (default 10, `0` = off). Never asks for a password. |
 | `megagit.inlineBlame` | Show the author and commit of the current line at its end (default on). |
+| `megagit.diffSideNotes` | Write inside each side of a diff what it is: "Before: Last commit", "After: Your file" (default on). |
 | `megagit.ai.commitMessagePrompt` | Your rules for AI‑written commit messages: language, structure, length, prefixes. |
 | `megagit.ai.commitMessageVia` | `auto` (a model if the IDE gives one to extensions, otherwise the agent chat), `model` or `agent`. |
 | `megagit.ai.model` | Part of the name of the model to prefer (for example `mini` or `claude`), when the IDE offers several. |

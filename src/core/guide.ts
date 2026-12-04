@@ -155,11 +155,11 @@ export function guideTopics(): GuideTopic[] {
       lead: t('Build output, logs, dependencies (node_modules) and personal settings should not be committed. List them in a file called .gitignore and Git will not show them any more.'),
       ops: ['ignore'],
       steps: [
-        { text: t('In the Commit view, right-click the file under "Unversioned Files" → **Add to .gitignore**.'), button: commitView },
-        { text: t('Choose what to ignore: this file, all files with this extension, or the whole folder.') },
+        { text: t('In the Commit view, right-click a file or a folder → **Add to .gitignore…**. Several selected files work too.'), button: commitView },
+        { text: t('Choose what to ignore: only this file or folder, anything with the same name wherever it is, all files with this extension, or the whole folder around it.') },
         { text: t('Commit the .gitignore file itself so the rule works for the whole team.') },
       ],
-      tips: [t('.gitignore only affects files Git does not track yet. A file that is already committed must be deleted from the repository first.')],
+      tips: [t('.gitignore only affects files Git does not track yet. For a file that is already committed, MegaGit offers to take it out of the repository in the same step: it stays on your disk and leaves the repository with your next commit.')],
     },
     {
       id: 'new-task',

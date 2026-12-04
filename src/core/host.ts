@@ -165,7 +165,12 @@ export interface DiffRequest {
   orig?: string;
   left: RevSide;
   right: RevSide;
+  /** Title of the tab; made of the file name and the names of the sides when not given (see core/sides.ts). */
   title?: string;
+  /** Two versions side by side rather than a "before" and an "after": "↔" in the title, no "Before" / "After" in the notes. */
+  compare?: boolean;
+  /** What a side is, for the note drawn inside it ("Before commit 1a2b3c4d"); worked out from `left` / `right` when not given. */
+  names?: { left?: string; right?: string };
   /** Keep the tab open instead of reusing the preview tab. */
   pin?: boolean;
 }

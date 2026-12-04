@@ -75,6 +75,7 @@
   "cfg.autoFetch": "Every how many minutes MegaGit asks the servers for news in the background (0 = never). Fetch never changes your files or branches: it only updates the \"↓ new commits\" counters. It runs only while this window is in use, one repository at a time, and never asks for a password.",
   "cmd.toggleInlineBlame": "Toggle Author Note on the Current Line",
   "cfg.inlineBlame": "Show at the end of the line the cursor is on who changed it last, when and in which commit. Hover over the note for details and a link to the commit in the Log.",
+  "cfg.diffSideNotes": "In a diff opened by MegaGit, write inside each side what it is: \"Before: Last commit\" on the left, \"After: Your file\" on the right. The title of the tab names both sides in any case.",
   "cmd.compareWithBranch": "Compare with Branch or Tag…",
   "cmd.fileFromBranch": "Get This File from Branch or Tag…",
   "cmd.lineHistory": "Show History of Selected Lines",

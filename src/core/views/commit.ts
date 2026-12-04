@@ -4,7 +4,7 @@ import { generateMessage } from '../ai';
 import { App } from '../app';
 import { Repo } from '../git/repo';
 import { FileChange, RepoInfo, RepoStatus, Stash } from '../git/types';
-import { getLang } from '../i18n';
+import { getLang, t } from '../i18n';
 import { OpInfo, allOps } from '../ops/catalog';
 import { CommitRequest, commit } from '../ops/commit';
 import { conflictSides, openMerge } from '../ops/files';
@@ -139,7 +139,7 @@ export class CommitBackend {
       case 'diffAll': {
         if (!repo) return;
         const files = (p.files as FileChange[]).filter(f => f.kind === 'tracked');
-        if (files.length) app.host.openChanges(`${repo.name}: ${files.length}`, files.map(f => workingDiff(repo, f)));
+        if (files.length) app.host.openChanges(`${repo.name} (${t('Last commit')} → ${t('Your files')})`, files.map(f => workingDiff(repo, f)));
         return;
       }
       case 'open':

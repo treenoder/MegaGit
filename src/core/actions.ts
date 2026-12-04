@@ -24,6 +24,8 @@ export interface ActionContext {
   files?: FileChange[];
   index?: number;
   path?: string;
+  /** A folder of the repository (relative to its root) the action is about, instead of `files`. */
+  dir?: string;
 }
 
 /** Actions that apply to all repositories when no repository is given. */
@@ -109,7 +111,7 @@ async function dispatch(app: App, id: string, ctx: ActionContext): Promise<void>
     // ---- files
     case 'rollback': return files.rollback(app, repo, fl);
     case 'delete': return files.deleteFiles(app, repo, fl);
-    case 'ignore': return fl[0] ? files.ignore(app, repo, fl[0].path) : undefined;
+    case 'ignore': return files.ignore(app, repo, fl.map(f => f.path), ctx.dir);
     case 'stashFiles': return files.stashSave(app, repo, fl.map(f => f.path));
     case 'acceptOurs': return files.acceptSide(app, repo, fl.map(f => f.path), 'ours');
     case 'acceptTheirs': return files.acceptSide(app, repo, fl.map(f => f.path), 'theirs');
@@ -175,8 +177,9 @@ function actionTitle(id: string): string {
 export async function compareWithWorking(app: App, repo: Repo, rev: string): Promise<void> {
   const res = await repo.read(['diff', '--name-status', '-z', '-M', rev, '--']);
   const list = parseNameStatus(res.stdout);
+  const label = rev.length === 40 ? rev.slice(0, 8) : rev;
   if (!list.length) {
-    app.host.notify('info', t('No differences: your files are identical to {0}.', rev.length === 40 ? rev.slice(0, 8) : rev));
+    app.host.notify('info', t('No differences: your files are identical to {0}.', label));
     return;
   }
   const reqs: DiffRequest[] = list.map(f => ({
@@ -185,8 +188,10 @@ export async function compareWithWorking(app: App, repo: Repo, rev: string): Pro
     orig: f.orig,
     left: f.status === 'A' ? 'empty' : { ref: rev },
     right: f.status === 'D' ? 'empty' : 'working',
+    compare: true,
+    names: { left: label },
   }));
-  app.host.openChanges(t('{0} ↔ your files', rev.length === 40 ? rev.slice(0, 8) : rev), reqs);
+  app.host.openChanges(t('{0} ↔ your files', label), reqs);
 }
 
 /** Diff request for an uncommitted change (HEAD on the left, your file on the right). */

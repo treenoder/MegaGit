@@ -23,6 +23,18 @@ export function sideUri(repo: string, relPath: string, side: RevSide): vscode.Ur
   return revUri(repo, relPath, side === 'empty' ? '' : side.ref);
 }
 
+/** The reverse of sideUri: what a document shown in a diff is. undefined = not a document MegaGit knows. */
+export function uriSide(uri: vscode.Uri): RevSide | undefined {
+  if (uri.scheme === 'file') return 'working';
+  if (uri.scheme !== SCHEME) return undefined;
+  try {
+    const q = JSON.parse(uri.query) as Query;
+    return q.ref ? { ref: q.ref } : 'empty';
+  } catch {
+    return undefined;
+  }
+}
+
 export function registerContent(ctx: vscode.ExtensionContext, app: App): void {
   const changed = new vscode.EventEmitter<vscode.Uri>();
   const provider: vscode.TextDocumentContentProvider = {

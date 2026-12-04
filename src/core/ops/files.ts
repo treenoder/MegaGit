@@ -9,6 +9,7 @@ import { Repo } from '../git/repo';
 import { FileChange } from '../git/types';
 import { DiffRequest, Fact, PickItem } from '../host';
 import { t, tn } from '../i18n';
+import { stashWords } from '../sides';
 import { ago, clip } from '../util';
 import { opInfo } from './catalog';
 
@@ -71,26 +72,146 @@ export async function deleteFiles(app: App, repo: Repo, files: FileChange[]): Pr
   });
 }
 
-export async function ignore(app: App, repo: Repo, relPath: string): Promise<void> {
-  const isDir = relPath.endsWith('/');
-  const clean = relPath.replace(/\/$/, '');
-  const base = path.posix.basename(clean);
-  const ext = path.posix.extname(base);
-  const dir = path.posix.dirname(clean);
-  const options = [
-    { label: '/' + clean + (isDir ? '/' : ''), detail: isDir ? t('Only this folder') : t('Only this file'), value: '/' + clean + (isDir ? '/' : ''), icon: 'file' },
-  ];
-  if (!isDir && ext) options.push({ label: '*' + ext, detail: t('All files with the extension {0}, anywhere in the repository', ext), value: '*' + ext, icon: 'files' });
-  if (!isDir) options.push({ label: base, detail: t('Any file named {0}, in any folder', base), value: base, icon: 'files' });
-  if (dir !== '.') options.push({ label: '/' + dir + '/', detail: t('The whole folder {0}', dir), value: '/' + dir + '/', icon: 'folder' });
-  const pattern = await app.host.pick(options, { title: opInfo('ignore').title, placeholder: t('What should Git stop showing? (a line is added to .gitignore)') });
-  if (!pattern) return;
+/** A name written so that .gitignore takes it as it is, not as a pattern. */
+function literal(name: string): string {
+  return name.replace(/[\\*?[\]]/g, '\\$&').replace(/ +$/, m => '\\ '.repeat(m.length));
+}
+
+export interface IgnoreChoice {
+  /** Lines for .gitignore. */
+  patterns: string[];
+  label: string;
+  detail: string;
+  icon: string;
+}
+
+/**
+ * What can be written to .gitignore for the chosen files (the path of a folder ends with "/"), or for one folder:
+ * exactly what was chosen, the same name wherever it is, the extension, the folder around it.
+ */
+export function ignoreChoices(paths: string[], dir?: string): IgnoreChoice[] {
+  const targets = dir ? [dir.replace(/\/+$/, '') + '/'] : [...new Set(paths)];
+  const out: IgnoreChoice[] = [];
+  const add = (patterns: string[], detail: string, icon: string, label?: string) => {
+    // A line of .gitignore that starts with "#" is a comment, with "!" an exception.
+    const lines = [...new Set(patterns.map(p => p.replace(/^[#!]/, '\\$&')))];
+    if (lines.length && !out.some(c => c.patterns.join('\n') === lines.join('\n'))) out.push({ patterns: lines, label: label ?? lines.join('   '), detail, icon });
+  };
+  const isDir = (p: string) => p.endsWith('/');
+  const clean = (p: string) => p.replace(/\/$/, '');
+  const exact = (p: string) => '/' + literal(clean(p)) + (isDir(p) ? '/' : '');
+  const byName = (p: string) => literal(path.posix.basename(clean(p))) + (isDir(p) ? '/' : '');
+  const around = (parent: string) => {
+    if (parent === '.') return;
+    const name = path.posix.basename(parent);
+    add(['/' + literal(parent) + '/'], t('The whole folder {0}', parent), 'folder');
+    add([literal(name) + '/'], t('Any folder named {0}, wherever it is', name), 'folder-library');
+  };
+  if (!targets.length) return out;
+  if (targets.length === 1) {
+    const p = targets[0];
+    const base = path.posix.basename(clean(p));
+    if (isDir(p)) {
+      add([exact(p)], t('Only this folder'), 'folder');
+      add([byName(p)], t('Any folder named {0}, wherever it is', base), 'folder-library');
+      return out;
+    }
+    const ext = path.posix.extname(base);
+    add([exact(p)], t('Only this file'), 'file');
+    add([byName(p)], t('Any file named {0}, in any folder', base), 'files');
+    if (ext) add(['*' + literal(ext)], t('All files with the extension {0}, anywhere in the repository', ext), 'files');
+    around(path.posix.dirname(p));
+    return out;
+  }
+  const each = targets.map(exact);
+  add(each, clip(each, 3).join('   '), 'file', t('Only the selected ({0} lines)', targets.length));
+  const names = [...new Set(targets.map(byName))];
+  add(names, t('Any file or folder with these names, wherever it is'), 'files', clip(names, 4).join('   '));
+  const exts = new Set(targets.map(p => (isDir(p) ? '/' : path.posix.extname(clean(p)))));
+  const ext = exts.size === 1 ? [...exts][0] : '';
+  if (ext && ext !== '/') add(['*' + literal(ext)], t('All files with the extension {0}, anywhere in the repository', ext), 'files');
+  const parents = new Set(targets.map(p => path.posix.dirname(clean(p))));
+  if (parents.size === 1) around([...parents][0]);
+  return out;
+}
+
+/**
+ * Adds lines to .gitignore for the chosen files or for a folder. Files that are already in the repository are not
+ * hidden by .gitignore, so they are taken out of the index too (after a preview) and stay on disk.
+ */
+export async function ignore(app: App, repo: Repo, paths: string[], dir?: string): Promise<void> {
+  const choices = ignoreChoices(paths, dir);
+  if (!choices.length) return;
+  const choice = await app.host.pick(
+    choices.map(c => ({ label: c.label, detail: c.detail, icon: c.icon, value: c })),
+    { title: opInfo('ignore').title, placeholder: t('What should Git stop showing? (a line is added to .gitignore)') },
+  );
+  if (!choice) return;
   const file = repo.abs('.gitignore');
-  const old = await fs.readFile(file, 'utf8').catch(() => '');
-  if (old.split(/\r?\n/).includes(pattern)) return;
-  await fs.writeFile(file, old + (old && !old.endsWith('\n') ? '\n' : '') + pattern + '\n');
+  const old = await fs.readFile(file, 'utf8').catch(() => undefined);
+  const have = new Set((old ?? '').split(/\r?\n/));
+  const fresh = choice.patterns.filter(p => !have.has(p));
+  // Tracked files the new lines match. Asked in portions: a selection can be hundreds of files.
+  const found = new Set<string>();
+  for (let i = 0; i < choice.patterns.length; i += 100) {
+    const res = await repo.read(['ls-files', '-z', '-c', '-i', ...choice.patterns.slice(i, i + 100).flatMap(p => ['-x', p])]);
+    for (const p of res.stdout.split('\0')) if (p) found.add(p);
+  }
+  const tracked = [...found];
+  const shown = clip(choice.patterns, 3).join(', ');
+  if (!fresh.length && !tracked.length) {
+    app.host.notify('info', app.label(repo) + t('Already in .gitignore: {0}', shown), [{ label: t('Open .gitignore'), run: () => app.host.openFile(file, true) }]);
+    return;
+  }
+  if (tracked.length) {
+    const res = await app.preview({
+      op: 'ignore',
+      title: t('Add to .gitignore and stop tracking'),
+      danger: 1,
+      required: true,
+      intro: t('.gitignore hides only files Git does not track yet. What you chose is already in the repository, so it is taken out of the repository as well — **the files stay on your disk**.'),
+      facts: [
+        { kind: 'info', text: tn(tracked.length, 'Git stops tracking {n} file:|Git stops tracking {n} files:'), items: clip(tracked, 10) },
+        { kind: 'ok', text: t('Nothing is deleted from your disk.') },
+        { kind: 'warn', text: t('Your next commit removes these files from the repository: they appear in the Commit view as ticked deletions. When teammates update, the files are deleted from their folders.') },
+      ],
+      command: `git rm --cached -r -- ${clip(tracked, 3).join(' ')}`,
+      undo: t('Press Undo in the notification that follows. Later: untick the deletions in the Commit view and remove the line from .gitignore.'),
+      confirm: t('Add and Stop Tracking'),
+    });
+    if (!res) return;
+  }
+  const eol = old?.includes('\r\n') ? '\r\n' : '\n';
+  const text = (old ?? '') + (old && !old.endsWith('\n') ? eol : '') + fresh.map(p => p + eol).join('');
+  const ok = await app.run(t('Adding to .gitignore…'), repo, async () => {
+    if (fresh.length) await fs.writeFile(file, text);
+    if (tracked.length) await repo.untrack(tracked);
+    return true;
+  });
   await app.repos.refreshNow(repo, false);
-  app.host.notify('info', t('Added "{0}" to .gitignore. Commit the .gitignore file so the rule works for teammates too.', pattern), [{ label: t('Open .gitignore'), run: () => app.host.openFile(file, true) }]);
+  if (!ok) return;
+  const undo = async (): Promise<void> => {
+    await app.run(t('Undoing…'), repo, async () => {
+      const now = fresh.length ? await fs.readFile(file, 'utf8').catch(() => undefined) : undefined;
+      if (now !== undefined) {
+        // The file may have been edited since: only the lines added here are taken out.
+        const back = now === text ? old ?? '' : now.split(/\r?\n/).filter(l => !fresh.includes(l)).join(eol);
+        if (old === undefined && !back.trim()) await fs.rm(file, { force: true });
+        else await fs.writeFile(file, back);
+      }
+      if (tracked.length) await repo.unstage(tracked);
+      return true;
+    });
+    await app.repos.refreshNow(repo, false);
+  };
+  const said = [
+    fresh.length ? t('Added "{0}" to .gitignore. Commit the .gitignore file so the rule works for teammates too.', clip(fresh, 3).join(', ')) : '',
+    tracked.length ? tn(tracked.length, '{n} file is no longer tracked and stays on your disk.|{n} files are no longer tracked and stay on your disk.') : '',
+  ];
+  app.host.notify('info', app.label(repo) + said.filter(Boolean).join(' '), [
+    { label: t('Open .gitignore'), run: () => app.host.openFile(file, true) },
+    { label: t('Undo'), run: undo },
+  ]);
 }
 
 // ------------------------------------------------------------------ conflicts
@@ -223,18 +344,19 @@ export async function stashShow(app: App, repo: Repo, index: number): Promise<vo
     orig: f.orig,
     left: f.status === 'A' ? 'empty' : { ref: `${hash}^1` },
     right: f.status === 'D' ? 'empty' : { ref: hash },
+    ...stashWords(f.path),
   }));
   // Untracked files of the stash live in its third parent.
   const third = await repo.resolve(`${hash}^3`);
   if (third) {
     const ut = await repo.read(['ls-tree', '-r', '-z', '--name-only', third]);
-    for (const p of ut.stdout.split('\0').filter(Boolean)) reqs.push({ repo: repo.root, path: p, left: 'empty', right: { ref: third } });
+    for (const p of ut.stdout.split('\0').filter(Boolean)) reqs.push({ repo: repo.root, path: p, left: 'empty', right: { ref: third }, ...stashWords(p) });
   }
   if (!reqs.length) {
     app.host.notify('info', t('This stash is empty.'));
     return;
   }
-  app.host.openChanges(t('Stash: {0}', (await repo.stashes()).find(s => s.index === index)?.message ?? ref), reqs);
+  app.host.openChanges(t('Stash: {0}', (await repo.stashes()).find(s => s.index === index)?.message ?? ref) + ` (${t('before → after')})`, reqs);
 }
 
 /** Quick-pick flow: choose a stash, then what to do with it. */
@@ -304,7 +426,18 @@ export async function compareFileWith(app: App, repo: Repo, relPath: string, rev
     app.host.notify('info', t('No differences: your file is identical to the one in {0}.', revLabel(repo, rev)));
     return;
   }
-  app.host.openDiff({ repo: repo.root, path: relPath, left: differs === undefined ? 'empty' : { ref: rev }, right: 'working', title: `${relPath.split('/').pop()} (${revLabel(repo, rev)} ↔ ${t('your file')})`, pin: true });
+  const label = revLabel(repo, rev);
+  app.host.openDiff({
+    repo: repo.root,
+    path: relPath,
+    left: differs === undefined ? 'empty' : { ref: rev },
+    right: 'working',
+    // Two versions side by side: neither is a "before" of the other.
+    compare: true,
+    title: `${relPath.split('/').pop()} (${differs === undefined ? `${label}: ${t('no such file')}` : label} ↔ ${t('Your file')})`,
+    names: { left: label },
+    pin: true,
+  });
 }
 
 /**

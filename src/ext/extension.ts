@@ -18,6 +18,7 @@ import { startAskpass } from './askpass';
 import { registerBlame } from './blame';
 import { SCHEME as CONTENT_SCHEME, registerContent } from './content';
 import { VsHost } from './host';
+import { registerDiffSides } from './diff-sides';
 import { registerHunkMarks } from './hunk-marks';
 import { Views } from './webviews';
 
@@ -60,6 +61,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   registerContent(ctx, app);
   registerBlame(ctx, app);
   const hunkMarks = registerHunkMarks(ctx, app);
+  const diffSides = registerDiffSides(ctx, (original, modified) => host.sideNotes(original, modified));
   // Background fetch: checked once a minute, runs only while this window is in use.
   const autoFetch = new AutoFetch(app, { minutes: () => config().get<number>('autoFetch') ?? 0, focused: () => vscode.window.state.focused });
   const autoFetchTimer = setInterval(() => void autoFetch.tick().catch(() => undefined), 60_000);
@@ -362,6 +364,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     lang: config().get<string>('language'),
     sample: t('Commit and Push…'),
     hunkMarks: hunkMarks(),
+    diffSides: diffSides(),
     agent: await agentDoor(),
     load: { ...app.repos.stats, busy: app.repos.repos.filter(r => app.repos.isBusy(r)).length, stale: app.repos.repos.filter(r => app.repos.isStale(r)).length },
   }));

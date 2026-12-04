@@ -4,7 +4,8 @@ import { LogFilter } from '../core/git/types';
 import { DialogResult, DialogSpec, DiffRequest, Host, NotifyAction, PickItem } from '../core/host';
 import { t } from '../core/i18n';
 import { askModel, sendToAgent } from './agent';
-import { revUri, sideUri } from './content';
+import { DiffNames, diffNames } from '../core/sides';
+import { SCHEME, revUri, sideUri, uriSide } from './content';
 import type { Views } from './webviews';
 
 /** State that follows the user everywhere; everything else is kept per workspace. */
@@ -89,15 +90,33 @@ export class VsHost implements Host {
     return [sideUri(req.repo, req.orig ?? req.path, req.left), sideUri(req.repo, req.path, req.right)];
   }
 
-  private title(req: DiffRequest): string {
-    const name = req.path.split('/').pop() ?? req.path;
-    const side = (s: DiffRequest['left']) => (s === 'working' ? t('Your files') : s === 'empty' ? '∅' : /^[0-9a-f]{40}/.test(s.ref) ? s.ref.slice(0, 8) + s.ref.slice(40) : s.ref);
-    return req.title ?? `${name} (${side(req.left)} ↔ ${side(req.right)})`;
+  /** What the sides of the diffs opened here are, by the pair of their documents. */
+  private readonly named = new Map<string, DiffNames>();
+
+  private remember(left: vscode.Uri, right: vscode.Uri, names: DiffNames): void {
+    const key = left.toString() + '\n' + right.toString();
+    this.named.delete(key);
+    this.named.set(key, names);
+    // The oldest go first: a diff that is still open after hundreds of others gets the plain names again.
+    if (this.named.size > 400) this.named.delete(this.named.keys().next().value as string);
+  }
+
+  /** The notes for the two sides of a diff editor; undefined when it is not a diff of MegaGit. */
+  sideNotes(original: vscode.Uri, modified: vscode.Uri): DiffNames | undefined {
+    if (original.scheme !== SCHEME) return undefined;
+    const known = this.named.get(original.toString() + '\n' + modified.toString());
+    if (known) return known;
+    // A diff that the IDE opened again after a restart: its sides are told from its documents.
+    const left = uriSide(original);
+    const right = uriSide(modified);
+    return left && right ? diffNames({ repo: '', path: modified.path, left, right }) : undefined;
   }
 
   openDiff(req: DiffRequest): void {
     const [left, right] = this.uris(req);
-    void vscode.commands.executeCommand('vscode.diff', left, right, this.title(req), { preview: !req.pin, preserveFocus: !req.pin, viewColumn: this.views.columnBesideTutorial() });
+    const names = diffNames(req);
+    this.remember(left, right, names);
+    void vscode.commands.executeCommand('vscode.diff', left, right, names.title, { preview: !req.pin, preserveFocus: !req.pin, viewColumn: this.views.columnBesideTutorial() });
   }
 
   openChanges(title: string, reqs: DiffRequest[]): void {

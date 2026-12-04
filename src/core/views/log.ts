@@ -5,7 +5,8 @@ import { refMenu } from '../branches';
 import { allServers, webRepo } from '../ops/web';
 import { LogQuery, Repo } from '../git/repo';
 import { CommitFile, CommitRow, LogFilter, Ref, RepoInfo } from '../git/types';
-import { getLang } from '../i18n';
+import { getLang, t } from '../i18n';
+import { commitWords } from '../sides';
 import { OpInfo, allOps } from '../ops/catalog';
 
 interface Stream {
@@ -227,7 +228,7 @@ export class LogBackend {
           orig: f.orig,
           left: f.status === 'A' || !parent ? 'empty' : { ref: parent },
           right: f.status === 'D' ? 'empty' : { ref: hash },
-          title: `${f.path.split('/').pop()} (${hash.slice(0, 8)})`,
+          ...commitWords(hash, f.path),
           pin: !!p.pin,
         });
         return;
@@ -238,13 +239,14 @@ export class LogBackend {
         const d = await repo.details(p.hash as string);
         const parent = d.parents[0];
         app.host.openChanges(
-          `${d.hash.slice(0, 8)}: ${d.subject}`,
+          `${d.hash.slice(0, 8)} (${t('before → after')}): ${d.subject}`,
           d.files.map(f => ({
             repo: repo.root,
             path: f.path,
             orig: f.orig,
             left: f.status === 'A' || !parent ? 'empty' : { ref: parent },
             right: f.status === 'D' ? 'empty' : { ref: d.hash },
+            ...commitWords(d.hash, f.path),
           })),
         );
         return;

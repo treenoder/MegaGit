@@ -298,9 +298,11 @@ function fileMenu(x: number, y: number, row: Row): void {
     { label: t('Stash These Files…'), icon: 'archive', op: 'stash', run: () => action('stashFiles', ctx) },
   );
   const untracked = files.filter(f => f.kind === 'untracked');
+  // A folder is ignored as a folder; files one by one, by name, by extension or with their folder.
+  const ignorable = files.filter(f => f.kind !== 'conflict');
+  if (ignorable.length || untracked.length) items.push({ separator: true });
+  if (ignorable.length) items.push({ label: t('Add to .gitignore…'), icon: 'eye-closed', op: 'ignore', run: () => action('ignore', { repo: id, files: ignorable, dir: row.type === 'dir' ? row.dir : undefined }) });
   if (untracked.length) {
-    items.push({ separator: true });
-    if (one) items.push({ label: t('Add to .gitignore…'), icon: 'eye-closed', op: 'ignore', run: () => action('ignore', ctx) });
     items.push({ label: t('Delete'), icon: 'trash', danger: true, hint: t('Delete') + '\n' + t('Moves the files to the Recycle Bin.'), run: () => action('delete', { repo: id, files: untracked }) });
   }
   items.push({ separator: true });
